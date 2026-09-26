@@ -121,6 +121,25 @@ def test_publisher_pushes_main_and_tag_atomically() -> None:
     assert "@('push', '--atomic', 'origin', 'main'" in script
 
 
+def test_publisher_has_secure_credential_manager_fallback() -> None:
+    script = (ROOT / "scripts" / "publish_phase.ps1").read_text(encoding="utf-8")
+    assert "git credential-manager get --no-ui" in script
+    assert "credential fill" not in script
+    assert "--get-urlmatch credential.useHttpPath" in script
+    assert "$RemoteCredentialPath = $RemoteSlug" in script
+    assert '"path=$CredentialPath"' in script
+    assert "'GCM_INTERACTIVE',\n            'Never'" in script
+    assert "'GIT_TERMINAL_PROMPT',\n            '0'" in script
+    assert "[System.Net.Http.HttpClient]::new()" in script
+    assert "$Client.SendAsync($Request).GetAwaiter().GetResult()" in script
+    assert "Invoke-RestMethod" not in script
+    assert "$Request.Headers.Remove('Authorization')" in script
+    assert "$Error.RemoveAt(0)" in script
+    assert "Git Credential Manager returned no GitHub credential" in script
+    assert "if ($null -eq $Repository)" in script
+    assert "GitHub CLI is required" not in script
+
+
 def test_release_checks_remote_annotated_tag_type() -> None:
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(
         encoding="utf-8"

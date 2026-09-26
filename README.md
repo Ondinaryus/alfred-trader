@@ -463,8 +463,9 @@ The publisher never uses a blanket `git add .`: it checks ignored local data,
 scans approved paths for credential material without printing values, runs all
 tests plus compile/import/UI smoke checks, verifies frozen evidence and the
 Protected Constitution, shows the exact staged set, and only then commits,
-tags, and pushes. It requires GitHub CLI authentication so PRIVATE visibility
-can be verified before any automated push. Local databases, raw archives,
+tags, and pushes. It uses authenticated GitHub CLI when available, otherwise
+the existing Git Credential Manager session, so PRIVATE visibility is verified
+before any automated push. Local databases, raw archives,
 Parquet data, logs, caches, and unclassified model artifacts remain untracked.
 
 ## Current limitations

@@ -36,6 +36,160 @@ function Test-GitRefExists {
     return $LASTEXITCODE -eq 0
 }
 
+function Get-PrivateGitHubRepositoryWithCredentialManager {
+    param(
+        [Parameter(Mandatory = $true)][string] $Slug,
+        [Parameter(Mandatory = $true)][string] $CredentialPath
+    )
+
+    # Call GCM directly so URL-scoped or chained credential helpers cannot
+    # supply a different secret. Honor Git's useHttpPath setting and preserve
+    # the exact remote path when repository-scoped credentials are enabled.
+    $CredentialUrl = "https://github.com/$CredentialPath"
+    $UseHttpPathText = & git config `
+        --type=bool `
+        --get-urlmatch credential.useHttpPath `
+        $CredentialUrl 2>$null
+    $UseHttpPathStatus = $LASTEXITCODE
+    if ($UseHttpPathStatus -notin @(0, 1)) {
+        Stop-Publication 'Git credential path configuration could not be resolved.'
+    }
+    $UseHttpPath = (
+        $UseHttpPathStatus -eq 0 -and
+        ([string]$UseHttpPathText).Trim() -eq 'true'
+    )
+
+    # Both switches prevent authentication UI. The secret remains in process
+    # memory and is never logged or placed on a child-process command line.
+    $PreviousGcmInteractive = [Environment]::GetEnvironmentVariable(
+        'GCM_INTERACTIVE',
+        [EnvironmentVariableTarget]::Process
+    )
+    $PreviousGitTerminalPrompt = [Environment]::GetEnvironmentVariable(
+        'GIT_TERMINAL_PROMPT',
+        [EnvironmentVariableTarget]::Process
+    )
+    try {
+        [Environment]::SetEnvironmentVariable(
+            'GCM_INTERACTIVE',
+            'Never',
+            [EnvironmentVariableTarget]::Process
+        )
+        [Environment]::SetEnvironmentVariable(
+            'GIT_TERMINAL_PROMPT',
+            '0',
+            [EnvironmentVariableTarget]::Process
+        )
+        $CredentialInput = [System.Collections.Generic.List[string]]::new()
+        $CredentialInput.Add('protocol=https')
+        $CredentialInput.Add('host=github.com')
+        if ($UseHttpPath) {
+            $CredentialInput.Add("path=$CredentialPath")
+        }
+        $CredentialInput.Add('')
+        $CredentialLines = $CredentialInput.ToArray() |
+            & git credential-manager get --no-ui 2>$null
+        $CredentialStatus = $LASTEXITCODE
+    }
+    finally {
+        [Environment]::SetEnvironmentVariable(
+            'GCM_INTERACTIVE',
+            $PreviousGcmInteractive,
+            [EnvironmentVariableTarget]::Process
+        )
+        [Environment]::SetEnvironmentVariable(
+            'GIT_TERMINAL_PROMPT',
+            $PreviousGitTerminalPrompt,
+            [EnvironmentVariableTarget]::Process
+        )
+    }
+
+    $Credential = @{}
+    foreach ($Line in $CredentialLines) {
+        if ($Line -match '=') {
+            $Pair = $Line.Split('=', 2)
+            $Credential[$Pair[0]] = $Pair[1]
+        }
+    }
+    $Client = $null
+    $Request = $null
+    $Response = $null
+    $ResponseBody = $null
+    $Metadata = $null
+    $FailureMessage = $null
+    $ErrorCountBeforeSecretWork = $Error.Count
+    try {
+        if ($CredentialStatus -ne 0) {
+            $FailureMessage = 'Git Credential Manager authentication is unavailable.'
+        }
+        elseif (-not $Credential.ContainsKey('password')) {
+            $FailureMessage = 'Git Credential Manager returned no GitHub credential.'
+        }
+
+        if ($null -eq $FailureMessage) {
+            # PowerShell REST cmdlets can reveal Authorization headers under
+            # -Debug and retain them in error history. Use HttpClient
+            # directly, handle non-success responses without throwing, and
+            # remove the header before any objects are disposed.
+            try {
+                Add-Type -AssemblyName System.Net.Http -ErrorAction Stop
+                $Client = [System.Net.Http.HttpClient]::new()
+                $Request = [System.Net.Http.HttpRequestMessage]::new(
+                    [System.Net.Http.HttpMethod]::Get,
+                    "https://api.github.com/repos/$Slug"
+                )
+                $Request.Headers.Authorization =
+                    [System.Net.Http.Headers.AuthenticationHeaderValue]::new(
+                        'Bearer',
+                        [string]$Credential['password']
+                    )
+                [void]$Request.Headers.Accept.ParseAdd('application/vnd.github+json')
+                [void]$Request.Headers.Add('X-GitHub-Api-Version', '2022-11-28')
+                [void]$Request.Headers.UserAgent.ParseAdd('ALFRED-Trader-Controlled-Publisher')
+                $Response = $Client.SendAsync($Request).GetAwaiter().GetResult()
+                if (-not $Response.IsSuccessStatusCode) {
+                    $FailureMessage = 'GitHub repository metadata could not be verified through Git Credential Manager.'
+                }
+                else {
+                    $ResponseBody = $Response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                    $Metadata = $ResponseBody | ConvertFrom-Json
+                }
+            }
+            catch {
+                $FailureMessage = 'GitHub repository metadata could not be verified through Git Credential Manager.'
+            }
+        }
+    }
+    finally {
+        if ($null -ne $Request) {
+            [void]$Request.Headers.Remove('Authorization')
+            $Request.Dispose()
+        }
+        if ($null -ne $Response) {
+            $Response.Dispose()
+        }
+        if ($null -ne $Client) {
+            $Client.Dispose()
+        }
+        $Credential.Clear()
+        $CredentialLines = $null
+        $ResponseBody = $null
+        $Response = $null
+        while ($Error.Count -gt $ErrorCountBeforeSecretWork) {
+            $Error.RemoveAt(0)
+        }
+    }
+
+    if ($null -ne $FailureMessage) {
+        Stop-Publication $FailureMessage
+    }
+    return [pscustomobject]@{
+        nameWithOwner = [string]$Metadata.full_name
+        url = [string]$Metadata.html_url
+        visibility = ([string]$Metadata.visibility).ToUpperInvariant()
+    }
+}
+
 $ScriptDirectory = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ExpectedRoot = [System.IO.Path]::GetFullPath((Join-Path $ScriptDirectory '..'))
 if ($Phase -match '[\x00-\x1F\x7F]') {
@@ -79,18 +233,30 @@ if ($OriginUrl -notmatch '^(?:https://github\.com/|git@github\.com:)[^/]+/alfred
 }
 $RemoteSlug = $OriginUrl -replace '^https://github\.com/', ''
 $RemoteSlug = $RemoteSlug -replace '^git@github\.com:', ''
+$RemoteCredentialPath = $RemoteSlug
 $RemoteSlug = $RemoteSlug -replace '\.git$', ''
 
+$Repository = $null
 $GhCommand = Get-Command gh -ErrorAction SilentlyContinue
-if ($null -eq $GhCommand) {
-    Stop-Publication 'GitHub CLI is required to verify PRIVATE visibility before an automated push.'
+if ($null -ne $GhCommand) {
+    & gh auth status --hostname github.com *> $null
+    if ($LASTEXITCODE -eq 0) {
+        $RepositoryJson = & gh repo view $RemoteSlug --json 'nameWithOwner,url,visibility' 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            try {
+                $Repository = $RepositoryJson | ConvertFrom-Json
+            }
+            catch {
+                $Repository = $null
+            }
+        }
+    }
 }
-Invoke-NativeChecked -Executable 'gh' -Arguments @('auth', 'status', '--hostname', 'github.com') -Description 'GitHub authentication check'
-$RepositoryJson = & gh repo view $RemoteSlug --json 'nameWithOwner,url,visibility'
-if ($LASTEXITCODE -ne 0) {
-    Stop-Publication 'GitHub repository metadata could not be verified.'
+if ($null -eq $Repository) {
+    $Repository = Get-PrivateGitHubRepositoryWithCredentialManager `
+        -Slug $RemoteSlug `
+        -CredentialPath $RemoteCredentialPath
 }
-$Repository = $RepositoryJson | ConvertFrom-Json
 if ($Repository.visibility -ne 'PRIVATE') {
     Stop-Publication 'The GitHub repository is not PRIVATE.'
 }
