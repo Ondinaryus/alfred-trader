@@ -50,7 +50,11 @@ jobs:
             echo "Refusing malformed version tag: $GITHUB_REF_NAME" >&2
             exit 1
           fi
-          if [ "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" != "tag" ]; then
+          tag_type="$(
+            gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" \
+              --jq '.object.type'
+          )"
+          if [ "$tag_type" != "tag" ]; then
             echo "Refusing lightweight release tag: $GITHUB_REF_NAME" >&2
             exit 1
           fi

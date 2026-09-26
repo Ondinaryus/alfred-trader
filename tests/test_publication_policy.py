@@ -121,6 +121,14 @@ def test_publisher_pushes_main_and_tag_atomically() -> None:
     assert "@('push', '--atomic', 'origin', 'main'" in script
 
 
+def test_release_checks_remote_annotated_tag_type() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(
+        encoding="utf-8"
+    )
+    assert 'git/ref/tags/$GITHUB_REF_NAME' in workflow
+    assert "if [ \"$tag_type\" != \"tag\" ]" in workflow
+
+
 def test_staged_bytes_must_match_pretest_manifest(tmp_path: Path) -> None:
     import subprocess
 
