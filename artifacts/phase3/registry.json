@@ -1,0 +1,248 @@
+[
+  {
+    "artifact_path": "models/entry-xgb-v1-20260921T183604Z/model.joblib",
+    "calibration_period": "[2023-07-01T00:00:00+00:00, 2023-09-01T00:00:00+00:00)",
+    "code_data_configuration": {
+      "dataset_fingerprint": "37ea99539512dd8171e040070f3e79e678a5a7bf35603c640c917db4b9b19c6a",
+      "embargo_bars": 12,
+      "hyperparameter_trials": 0,
+      "sample_counts": {
+        "calibration_rows": 17784,
+        "feature_version": "entry-features-v1",
+        "fingerprint": "37ea99539512dd8171e040070f3e79e678a5a7bf35603c640c917db4b9b19c6a",
+        "label_version": "entry-triple-barrier-v1",
+        "rows": 61509,
+        "test_rows": 0,
+        "train_rows": 26085,
+        "validation_rows": 17496
+      },
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT"
+      ],
+      "timeframe": "15m",
+      "untouched_test_period": "[2023-11-01T00:00:00+00:00, 2024-01-01T00:00:00+00:00)",
+      "validation_period": "[2023-09-01T00:00:00+00:00, 2023-11-01T00:00:00+00:00)"
+    },
+    "created_at": "2026-09-21T18:36:04.095305+00:00",
+    "feature_version": "entry-features-v1",
+    "hyperparameters": {
+      "colsample_bytree": 0.8,
+      "eval_metric": "logloss",
+      "learning_rate": 0.05,
+      "max_depth": 3,
+      "n_estimators": 120,
+      "n_jobs": 2,
+      "objective": "binary:logistic",
+      "random_state": 42,
+      "subsample": 0.8,
+      "tree_method": "hist",
+      "verbosity": 0
+    },
+    "label_version": "entry-triple-barrier-v1",
+    "metrics": {
+      "long": {
+        "accuracy": 0.8936328303612254,
+        "brier_score": 0.08629838147929816,
+        "expected_calibration_error": 0.02659620773853572,
+        "f1": 0.01273209549071618,
+        "log_loss": 0.29684323137211577,
+        "positive_rate": 0.10619570187471422,
+        "precision": 0.4444444444444444,
+        "recall": 0.006458557588805167,
+        "sample_count": 17496
+      },
+      "short": {
+        "accuracy": 0.915580704160951,
+        "brier_score": 0.07196382948830347,
+        "expected_calibration_error": 0.01983224228803918,
+        "f1": 0.012040133779264214,
+        "log_loss": 0.2569885563774107,
+        "positive_rate": 0.08430498399634202,
+        "precision": 0.45,
+        "recall": 0.006101694915254237,
+        "sample_count": 17496
+      }
+    },
+    "model_id": "entry-xgb-v1-20260921T183604Z",
+    "model_type": "xgboost_entry_brain",
+    "training_period": "[2023-04-01T00:00:00+00:00, 2023-07-01T00:00:00+00:00)",
+    "tuning_trials": 0
+  },
+  {
+    "artifact_path": "models/exit-xgb-v1-20260921T183604Z/model.joblib",
+    "calibration_period": "[2023-07-01T00:00:00+00:00, 2023-09-01T00:00:00+00:00)",
+    "code_data_configuration": {
+      "dataset_fingerprint": "c450261d0c1a32174ea20cd800f565831c98ccd0a9c4b59876efdd51d85caf77",
+      "embargo_bars": 12,
+      "hyperparameter_trials": 0,
+      "sample_counts": {
+        "calibration_rows": 11178,
+        "feature_version": "exit-features-v1",
+        "fingerprint": "c450261d0c1a32174ea20cd800f565831c98ccd0a9c4b59876efdd51d85caf77",
+        "label_version": "exit-remaining-opportunity-v1",
+        "rows": 39352,
+        "test_rows": 0,
+        "train_rows": 16901,
+        "validation_rows": 11079
+      },
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT"
+      ],
+      "timeframe": "15m",
+      "untouched_test_period": "[2023-11-01T00:00:00+00:00, 2024-01-01T00:00:00+00:00)",
+      "validation_period": "[2023-09-01T00:00:00+00:00, 2023-11-01T00:00:00+00:00)"
+    },
+    "created_at": "2026-09-21T18:36:04.095305+00:00",
+    "feature_version": "exit-features-v1",
+    "hyperparameters": {
+      "colsample_bytree": 0.8,
+      "learning_rate": 0.05,
+      "max_depth": 3,
+      "n_estimators": 120,
+      "n_jobs": 2,
+      "random_state": 42,
+      "subsample": 0.8
+    },
+    "label_version": "exit-remaining-opportunity-v1",
+    "metrics": {
+      "continuation": {
+        "accuracy": 0.6567379727412221,
+        "brier_score": 0.215747021803072,
+        "expected_calibration_error": 0.03695672144526184,
+        "f1": 0.5133717210492642,
+        "log_loss": 0.6206220693560904,
+        "positive_rate": 0.42269157866233414,
+        "precision": 0.640485312899106,
+        "recall": 0.42835789024129833,
+        "sample_count": 11079
+      },
+      "remaining_return": {
+        "mean_absolute_error": 0.005711641105937721,
+        "mean_error": -3.7491279989640404e-05,
+        "sample_count": 11079
+      },
+      "retracement": {
+        "accuracy": 0.6898637061106598,
+        "brier_score": 0.20147598964676583,
+        "expected_calibration_error": 0.018490600183607465,
+        "f1": 0.5440552016985138,
+        "log_loss": 0.5876355526164823,
+        "positive_rate": 0.39335680115533894,
+        "precision": 0.645059786028949,
+        "recall": 0.4703992657182194,
+        "sample_count": 11079
+      }
+    },
+    "model_id": "exit-xgb-v1-20260921T183604Z",
+    "model_type": "xgboost_exit_brain",
+    "training_period": "[2023-04-01T00:00:00+00:00, 2023-07-01T00:00:00+00:00)",
+    "tuning_trials": 0
+  },
+  {
+    "artifact_path": "models/phase3-bundle-v1-20260921T183604Z/model.joblib",
+    "calibration_period": "[2023-07-01T00:00:00+00:00, 2023-09-01T00:00:00+00:00)",
+    "code_data_configuration": {
+      "embargo_bars": 12,
+      "entry_model_id": "entry-xgb-v1-20260921T183604Z",
+      "exit_model_id": "exit-xgb-v1-20260921T183604Z",
+      "hyperparameter_trials": 0,
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT"
+      ],
+      "timeframe": "15m",
+      "untouched_test_period": "[2023-11-01T00:00:00+00:00, 2024-01-01T00:00:00+00:00)",
+      "validation_period": "[2023-09-01T00:00:00+00:00, 2023-11-01T00:00:00+00:00)"
+    },
+    "created_at": "2026-09-21T18:36:04.095305+00:00",
+    "feature_version": "entry-features-v1+exit-features-v1",
+    "hyperparameters": {
+      "entry_policy": {
+        "maximum_ood_fraction": 0.35,
+        "maximum_uncertainty": 0.95,
+        "minimum_probability_gap": 0.05,
+        "minimum_success_probability": 0.44
+      },
+      "exit_policy": {
+        "atr_trailing_multiplier": 2.0,
+        "full_exit_max_continuation_probability": 0.45,
+        "full_exit_retracement_probability": 0.6,
+        "full_exit_return": -0.001,
+        "maximum_ood_fraction": 0.35,
+        "maximum_uncertainty": 0.95,
+        "move_stop_min_r": 1.0,
+        "move_stop_retracement_probability": 0.5,
+        "partial_fraction": 0.4,
+        "partial_retracement_probability": 0.55,
+        "reduce_fraction": 0.25,
+        "trail_min_continuation_probability": 0.55,
+        "trail_min_r": 1.5
+      }
+    },
+    "label_version": "entry-triple-barrier-v1+exit-remaining-opportunity-v1",
+    "metrics": {
+      "entry": {
+        "long": {
+          "accuracy": 0.8936328303612254,
+          "brier_score": 0.08629838147929816,
+          "expected_calibration_error": 0.02659620773853572,
+          "f1": 0.01273209549071618,
+          "log_loss": 0.29684323137211577,
+          "positive_rate": 0.10619570187471422,
+          "precision": 0.4444444444444444,
+          "recall": 0.006458557588805167,
+          "sample_count": 17496
+        },
+        "short": {
+          "accuracy": 0.915580704160951,
+          "brier_score": 0.07196382948830347,
+          "expected_calibration_error": 0.01983224228803918,
+          "f1": 0.012040133779264214,
+          "log_loss": 0.2569885563774107,
+          "positive_rate": 0.08430498399634202,
+          "precision": 0.45,
+          "recall": 0.006101694915254237,
+          "sample_count": 17496
+        }
+      },
+      "exit": {
+        "continuation": {
+          "accuracy": 0.6567379727412221,
+          "brier_score": 0.215747021803072,
+          "expected_calibration_error": 0.03695672144526184,
+          "f1": 0.5133717210492642,
+          "log_loss": 0.6206220693560904,
+          "positive_rate": 0.42269157866233414,
+          "precision": 0.640485312899106,
+          "recall": 0.42835789024129833,
+          "sample_count": 11079
+        },
+        "remaining_return": {
+          "mean_absolute_error": 0.005711641105937721,
+          "mean_error": -3.7491279989640404e-05,
+          "sample_count": 11079
+        },
+        "retracement": {
+          "accuracy": 0.6898637061106598,
+          "brier_score": 0.20147598964676583,
+          "expected_calibration_error": 0.018490600183607465,
+          "f1": 0.5440552016985138,
+          "log_loss": 0.5876355526164823,
+          "positive_rate": 0.39335680115533894,
+          "precision": 0.645059786028949,
+          "recall": 0.4703992657182194,
+          "sample_count": 11079
+        }
+      }
+    },
+    "model_id": "phase3-bundle-v1-20260921T183604Z",
+    "model_type": "phase3_entry_exit_bundle",
+    "training_period": "[2023-04-01T00:00:00+00:00, 2023-07-01T00:00:00+00:00)",
+    "tuning_trials": 0
+  }
+]

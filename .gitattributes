@@ -1,0 +1,32 @@
+# Keep source and documentation diffs deterministic across Windows and CI.
+* text=auto
+
+*.py text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf
+*.csv text eol=lf
+*.ps1 text eol=crlf
+
+# Local/generated binary formats must never receive text conversion.
+*.db binary
+*.sqlite binary
+*.sqlite3 binary
+*.parquet binary
+*.joblib binary
+*.pkl binary
+*.pickle binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.pdf binary
+
+# Frozen/generated research artifacts are byte-addressed evidence. Preserve
+# their exact local bytes even when their container format is JSON.
+/artifacts/** binary

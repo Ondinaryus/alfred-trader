@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from scripts.publication_policy import (
+    PolicyError,
+    assert_index_matches_manifest,
+    assert_paths_publishable,
+    build_worktree_manifest,
+    publication_denial_reason,
+    scan_git_history,
+    scan_worktree_paths,
+    verify_commit,
+    verify_release_integrity,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "alfred_trader/decision.py",
+        "tests/test_decision.py",
+        "docs/MASTER_SPEC.md",
+        "scripts/publish_phase.ps1",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "app.py",
+        "AGENTS.md",
+        "CHANGELOG.md",
+        "requirements.txt",
+        ".env.example",
+        ".gitignore",
+        ".gitattributes",
+    ),
+)
+def test_publication_allowlist(path: str) -> None:
+    assert publication_denial_reason(path) is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        ".env",
+        ".env.production",
+        ".venv/Lib/site.py",
+        "data/evolution.db",
+        "data/derivatives_intelligence/raw/events.parquet",
+        "logs/collector.log",
+        "cache/object.bin",
+        "tmp/output.txt",
+        "scratch/test.sqlite3",
+        "secrets/key.txt",
+        "credentials/service-account.json",
+        "artifacts/new-unreviewed-model/model.joblib",
+        "CODEX_START_PROMPT.md",
+    ),
+)
+def test_publication_denylist(path: str) -> None:
+    assert publication_denial_reason(path) is not None
+    with pytest.raises(PolicyError, match="Publication policy denied"):
+        assert_paths_publishable((path,))
+
+
+def test_only_frozen_research_artifacts_are_explicitly_classified() -> None:
+    assert publication_denial_reason(
+        "artifacts/phase3/models/entry-xgb-v1-20260921T183604Z/model.joblib"
+    ) is None
+    assert publication_denial_reason("artifacts/phase3/models/new/model.joblib") is not None
+
+
+def test_secret_scan_reports_path_without_value(tmp_path: Path) -> None:
+    target = tmp_path / "docs" / "example.md"
+    target.parent.mkdir()
+    secret_value = "gh" + "p_" + "A" * 32
+    target.write_text(f"credential={secret_value}\n", encoding="utf-8")
+
+    with pytest.raises(PolicyError) as captured:
+        scan_worktree_paths(tmp_path, ("docs/example.md",))
+
+    message = str(captured.value)
+    assert "docs/example.md" in message
+    assert secret_value not in message
+
+
+def test_secret_scan_detects_named_credentials_without_printing_value(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "docs" / "configuration.md"
+    target.parent.mkdir()
+    secret_value = "example-real-looking-value-123456789"
+    target.write_text(f"api_key={secret_value}\n", encoding="utf-8")
+
+    with pytest.raises(PolicyError) as captured:
+        scan_worktree_paths(tmp_path, ("docs/configuration.md",))
+
+    message = str(captured.value)
+    assert "docs/configuration.md" in message
+    assert secret_value not in message
+
+
+def test_frozen_artifacts_and_protected_constitution_are_unchanged() -> None:
+    result = verify_release_integrity(ROOT)
+    assert result["docs/PHASE_3_RESULTS.md"].startswith("b2ad2b7")
+    assert result["Protected Constitution (AGENTS.md block)"].startswith("39b1868")
+
+
+def test_publisher_never_uses_blanket_git_add() -> None:
+    script = (ROOT / "scripts" / "publish_phase.ps1").read_text(encoding="utf-8")
+    forbidden = "git" + " add" + " ."
+    assert forbidden not in script.lower()
+    assert "-Executable 'git' -Arguments @('add', '--'" in script
+
+
+def test_publisher_pushes_main_and_tag_atomically() -> None:
+    script = (ROOT / "scripts" / "publish_phase.ps1").read_text(encoding="utf-8")
+    assert "@('push', '--atomic', 'origin', 'main'" in script
+
+
+def test_staged_bytes_must_match_pretest_manifest(tmp_path: Path) -> None:
+    import subprocess
+
+    repository = tmp_path / "repo"
+    target = repository / "docs" / "example.md"
+    target.parent.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
+    target.write_text("approved bytes\n", encoding="utf-8")
+    manifest = build_worktree_manifest(repository, ("docs/example.md",))
+
+    target.write_text("changed after tests\n", encoding="utf-8")
+    subprocess.run(["git", "add", "--", "docs/example.md"], cwd=repository, check=True)
+
+    with pytest.raises(PolicyError, match="Staged bytes differ"):
+        assert_index_matches_manifest(repository, manifest)
+
+
+def test_manifest_accounts_for_git_eol_normalization(tmp_path: Path) -> None:
+    import subprocess
+
+    repository = tmp_path / "repo"
+    script = repository / "scripts" / "example.ps1"
+    script.parent.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
+    (repository / ".gitattributes").write_text("*.ps1 text eol=lf\n", encoding="utf-8")
+    script.write_bytes(b"Write-Host 'safe'\r\n")
+    manifest = build_worktree_manifest(repository, ("scripts/example.ps1",))
+    subprocess.run(["git", "add", "--", "scripts/example.ps1"], cwd=repository, check=True)
+
+    assert assert_index_matches_manifest(repository, manifest) == ("scripts/example.ps1",)
+
+
+def test_git_history_secret_scan_reports_path_after_deletion(tmp_path: Path) -> None:
+    import subprocess
+
+    repository = tmp_path / "repo"
+    target = repository / "docs" / "removed.md"
+    target.parent.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repository, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.invalid"],
+        cwd=repository,
+        check=True,
+    )
+    secret_value = "gh" + "p_" + "B" * 32
+    target.write_text(secret_value, encoding="utf-8")
+    subprocess.run(["git", "add", "docs/removed.md"], cwd=repository, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "fixture"], cwd=repository, check=True)
+    target.unlink()
+    subprocess.run(["git", "add", "-u"], cwd=repository, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "remove fixture"], cwd=repository, check=True)
+
+    with pytest.raises(PolicyError) as captured:
+        scan_git_history(repository)
+    assert "docs/removed.md" in str(captured.value)
+    assert secret_value not in str(captured.value)
+
+
+def test_git_history_rejects_deleted_protected_data(tmp_path: Path) -> None:
+    import subprocess
+
+    repository = tmp_path / "repo"
+    target = repository / "data" / "runtime.sqlite3"
+    target.parent.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repository, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.invalid"],
+        cwd=repository,
+        check=True,
+    )
+    target.write_bytes(b"not-a-real-database")
+    subprocess.run(["git", "add", "-f", "data/runtime.sqlite3"], cwd=repository, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "fixture"], cwd=repository, check=True)
+    target.unlink()
+    subprocess.run(["git", "add", "-u"], cwd=repository, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "remove fixture"], cwd=repository, check=True)
+
+    with pytest.raises(PolicyError, match="Protected or unclassified paths"):
+        scan_git_history(repository)
+
+
+def test_committed_tree_must_match_approved_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    repository = tmp_path / "repo"
+    target = repository / "docs" / "example.md"
+    target.parent.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repository, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.invalid"],
+        cwd=repository,
+        check=True,
+    )
+    target.write_text("approved\n", encoding="utf-8")
+    manifest = build_worktree_manifest(repository, ("docs/example.md",))
+    subprocess.run(["git", "add", "docs/example.md"], cwd=repository, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "fixture"], cwd=repository, check=True)
+
+    monkeypatch.setattr(
+        "scripts.publication_policy.verify_release_integrity", lambda _root: {}
+    )
+    assert "docs/example.md" in verify_commit(repository, manifest)

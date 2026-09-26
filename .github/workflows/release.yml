@@ -1,0 +1,119 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Reuse complete CI verification
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Create immutable tag release
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check out the verified tag without stored credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download CI verification summary
+        uses: actions/download-artifact@v4
+        with:
+          name: pytest-summary-${{ github.run_id }}
+          path: release-verification
+
+      - name: Create GitHub release from the verified tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+[a-z]?([.-][0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo "Refusing malformed version tag: $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          if [ "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" != "tag" ]; then
+            echo "Refusing lightweight release tag: $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          test_summary="$(tail -n 1 release-verification/pytest-summary.txt)"
+          if [[ ! "$test_summary" =~ [0-9]+[[:space:]]+passed ]]; then
+            echo "CI artifact does not contain a passing test count" >&2
+            exit 1
+          fi
+          phase="$(awk -v tag="$GITHUB_REF_NAME" '
+            $0 == "## [" tag "]" || index($0, "## [" tag "] - ") == 1 { in_release=1; next }
+            in_release && /^### / { sub(/^### /, ""); print; exit }
+            in_release && /^## / { exit }
+          ' CHANGELOG.md)"
+          if [ -z "$phase" ]; then
+            echo "No phase metadata found for $GITHUB_REF_NAME in CHANGELOG.md" >&2
+            exit 1
+          fi
+          major_changes="$(awk -v tag="$GITHUB_REF_NAME" '
+            $0 == "## [" tag "]" || index($0, "## [" tag "] - ") == 1 { in_release=1; next }
+            in_release && /^## / { exit }
+            in_release { print }
+          ' CHANGELOG.md)"
+          limitations="$(awk '
+            /^## Current limitations/ { in_limitations=1; next }
+            in_limitations && /^## / { exit }
+            in_limitations { print }
+          ' README.md)"
+          if [ -z "$major_changes" ] || [ -z "$limitations" ]; then
+            echo "Release changes or limitations metadata is missing" >&2
+            exit 1
+          fi
+          notes_file="$(mktemp)"
+          trap 'rm -f "$notes_file"' EXIT
+          cat >"$notes_file" <<EOF
+          ## Version
+
+          $GITHUB_REF_NAME
+
+          ## Phase
+
+          $phase
+
+          ## Verification
+
+          Tests: $test_summary
+
+          ## Major changes
+
+          $major_changes
+
+          Full history: [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md).
+
+          ## Known limitations
+
+          $limitations
+
+          Full context: [README.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md#current-limitations).
+
+          ## Trading status
+
+          Real-money trading is disabled. This release does not place exchange orders or promote an Evolution candidate.
+          EOF
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file "$notes_file"

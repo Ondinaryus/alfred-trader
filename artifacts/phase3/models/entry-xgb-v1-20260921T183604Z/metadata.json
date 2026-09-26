@@ -1,0 +1,71 @@
+{
+  "artifact_path": "models/entry-xgb-v1-20260921T183604Z/model.joblib",
+  "calibration_period": "[2023-07-01T00:00:00+00:00, 2023-09-01T00:00:00+00:00)",
+  "code_data_configuration": {
+    "dataset_fingerprint": "37ea99539512dd8171e040070f3e79e678a5a7bf35603c640c917db4b9b19c6a",
+    "embargo_bars": 12,
+    "hyperparameter_trials": 0,
+    "sample_counts": {
+      "calibration_rows": 17784,
+      "feature_version": "entry-features-v1",
+      "fingerprint": "37ea99539512dd8171e040070f3e79e678a5a7bf35603c640c917db4b9b19c6a",
+      "label_version": "entry-triple-barrier-v1",
+      "rows": 61509,
+      "test_rows": 0,
+      "train_rows": 26085,
+      "validation_rows": 17496
+    },
+    "symbols": [
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT"
+    ],
+    "timeframe": "15m",
+    "untouched_test_period": "[2023-11-01T00:00:00+00:00, 2024-01-01T00:00:00+00:00)",
+    "validation_period": "[2023-09-01T00:00:00+00:00, 2023-11-01T00:00:00+00:00)"
+  },
+  "created_at": "2026-09-21T18:36:04.095305+00:00",
+  "feature_version": "entry-features-v1",
+  "hyperparameters": {
+    "colsample_bytree": 0.8,
+    "eval_metric": "logloss",
+    "learning_rate": 0.05,
+    "max_depth": 3,
+    "n_estimators": 120,
+    "n_jobs": 2,
+    "objective": "binary:logistic",
+    "random_state": 42,
+    "subsample": 0.8,
+    "tree_method": "hist",
+    "verbosity": 0
+  },
+  "label_version": "entry-triple-barrier-v1",
+  "metrics": {
+    "long": {
+      "accuracy": 0.8936328303612254,
+      "brier_score": 0.08629838147929816,
+      "expected_calibration_error": 0.02659620773853572,
+      "f1": 0.01273209549071618,
+      "log_loss": 0.29684323137211577,
+      "positive_rate": 0.10619570187471422,
+      "precision": 0.4444444444444444,
+      "recall": 0.006458557588805167,
+      "sample_count": 17496
+    },
+    "short": {
+      "accuracy": 0.915580704160951,
+      "brier_score": 0.07196382948830347,
+      "expected_calibration_error": 0.01983224228803918,
+      "f1": 0.012040133779264214,
+      "log_loss": 0.2569885563774107,
+      "positive_rate": 0.08430498399634202,
+      "precision": 0.45,
+      "recall": 0.006101694915254237,
+      "sample_count": 17496
+    }
+  },
+  "model_id": "entry-xgb-v1-20260921T183604Z",
+  "model_type": "xgboost_entry_brain",
+  "training_period": "[2023-04-01T00:00:00+00:00, 2023-07-01T00:00:00+00:00)",
+  "tuning_trials": 0
+}
