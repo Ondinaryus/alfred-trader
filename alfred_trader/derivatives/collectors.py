@@ -216,7 +216,7 @@ def write_depth_snapshot_event(
         requested_start=received,
         requested_end=end,
         dataset_version=dataset_version,
-        quality_status=parsed.metadata.quality_status,
+        quality_status=event.quality_status,
     )
 
 

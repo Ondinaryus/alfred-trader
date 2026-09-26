@@ -661,6 +661,77 @@ class ContinuousDerivativesArchiveService:
             "taker": ArchiveStream.TAKER_BUY_SELL,
             "global": ArchiveStream.GLOBAL_ACCOUNT_RATIO,
         }
+
+        def collect_live_jobs() -> None:
+            """Collect bounded WebSocket windows before historical REST work.
+
+            A stale REST cursor can require many paginated requests and rate
+            limiter waits.  Live capture must not wait behind that recovery;
+            each bounded session writes its immutable raw evidence before the
+            slower historical phase continues.
+            """
+
+            nonlocal received, written, dropped, reconnects, resyncs, gaps, queue_peak
+            live_map = {
+                "agg-live": PublicStreamKind.AGG_TRADE,
+                "liquidation-live": PublicStreamKind.FORCE_ORDER,
+                "depth-live": PublicStreamKind.DIFF_DEPTH,
+            }
+            jobs = [
+                (symbol, kind)
+                for symbol in self.config.symbols
+                for label, kind in live_map.items()
+                if label in self.config.streams
+            ]
+            if not jobs:
+                return
+            with ThreadPoolExecutor(
+                max_workers=len(jobs), thread_name_prefix="alfred-archive"
+            ) as pool:
+                futures = {
+                    pool.submit(self._collect_live, symbol, kind): (symbol, kind)
+                    for symbol, kind in jobs
+                }
+                for future in as_completed(futures):
+                    manifest, values = future.result()
+                    key = f"{manifest.symbol}:{manifest.stream.value}:LIVE"
+                    partitions[key] = manifest.dataset_id
+                    stream_health[key] = (
+                        FeedHealth.DEGRADED
+                        if values["gaps"] or values["dropped"]
+                        else _quality_feed_health(manifest.quality_status)
+                    )
+                    received += values["received"]
+                    written += int(values["written"])
+                    dropped += values["dropped"]
+                    reconnects += values["reconnects"]
+                    resyncs += int(values.get("resyncs", 0))
+                    gaps += values["gaps"]
+                    queue_peak = max(queue_peak, int(values["queue_peak_size"]))
+                    if values.get("receive_latency_ms") is not None:
+                        receive_latencies.append(float(values["receive_latency_ms"]))
+                    if values.get("write_latency_ms") is not None:
+                        write_latencies.append(float(values["write_latency_ms"]))
+                    if values.get("last_event"):
+                        last_events[key] = str(values["last_event"])
+                    if (
+                        manifest.stream is RawStream.AGGREGATE_TRADE
+                        and values.get("last_sequence") is not None
+                    ):
+                        last_agg[manifest.symbol] = int(values["last_sequence"])
+                    if (
+                        manifest.stream is RawStream.DEPTH_DIFF
+                        and self._orderbooks[manifest.symbol].last_update_id is not None
+                    ):
+                        book_sequences[manifest.symbol] = self._orderbooks[
+                            manifest.symbol
+                        ].last_update_id
+                    if values.get("snapshot_dataset_id"):
+                        partitions[
+                            f"{manifest.symbol}:{RawStream.DEPTH_SNAPSHOT.value}"
+                        ] = str(values["snapshot_dataset_id"])
+
+        collect_live_jobs()
         now = _utc(self.clock())
         low_interval = timeframe_delta(self.config.period)
         low_interval_seconds = int(low_interval.total_seconds())
@@ -697,6 +768,10 @@ class ContinuousDerivativesArchiveService:
                         * low_interval_seconds,
                         tz=timezone.utc,
                     )
+                # Recovery is deliberately bounded per cycle.  Older outage
+                # evidence remains open rather than allowing a stale cursor
+                # to turn an always-on cycle into an unbounded REST backfill.
+                start = max(start, low_completed_end - self.config.rest_lookback)
                 if start >= low_completed_end:
                     continue
                 result = low_job.run(
@@ -765,17 +840,41 @@ class ContinuousDerivativesArchiveService:
             last_events.update(reference_events)
             if "agg" in self.config.streams:
                 key = f"{symbol}:{RawStream.AGGREGATE_TRADE.value}:REST"
+                # The preceding low-frequency requests can take several
+                # seconds.  Use a fresh clock sample for the retention floor
+                # and range end; otherwise a request computed from the cycle's
+                # initial timestamp can cross Binance's strict 48-hour REST
+                # boundary before the HTTP request is made.
+                aggregate_now = _utc(self.clock())
                 cursor = last_success.get(key)
                 start = (
                     datetime.fromisoformat(cursor).astimezone(timezone.utc)
-                    if cursor else now - min(self.config.rest_lookback, timedelta(hours=48))
+                    if cursor else aggregate_now - min(self.config.rest_lookback, timedelta(hours=48))
                 )
-                start = max(start, now - timedelta(hours=48))
+                start = max(
+                    start,
+                    aggregate_now - BINANCE_AGGREGATE_TRADE_REST_RETENTION
+                    + timedelta(seconds=1),
+                )
                 known_sequences = self._known_aggregate_sequences(
-                    symbol, start=start, end=now
+                    symbol, start=start, end=aggregate_now
+                )
+                # Manifest/index inspection can itself take long enough to
+                # cross the venue's strict retention boundary.  Re-sample and
+                # re-clip immediately before the HTTP request, leaving a
+                # one-second honest safety margin rather than requesting a
+                # range the public endpoint must reject.
+                aggregate_now = _utc(self.clock())
+                start = max(
+                    start,
+                    aggregate_now - BINANCE_AGGREGATE_TRADE_REST_RETENTION
+                    + timedelta(seconds=1),
+                )
+                known_sequences = self._known_aggregate_sequences(
+                    symbol, start=start, end=aggregate_now
                 )
                 manifest = archive_aggregate_trades(
-                    self.raw_archive, symbol=symbol, start=start, end=now,
+                    self.raw_archive, symbol=symbol, start=start, end=aggregate_now,
                     dataset_version=PHASE4C_RAW_ARCHIVE_DATASET_VERSION,
                     excluded_sequences=known_sequences,
                 )
@@ -794,19 +893,19 @@ class ContinuousDerivativesArchiveService:
                     if events[-1].sequence is not None:
                         last_agg[symbol] = events[-1].sequence
                     last_events[key] = events[-1].event_time.isoformat()
-                last_success[key] = now.isoformat()
+                last_success[key] = aggregate_now.isoformat()
                 self._resolve_backfilled_gaps(
-                    symbol, RawStream.AGGREGATE_TRADE.value, start, now,
+                    symbol, RawStream.AGGREGATE_TRADE.value, start, aggregate_now,
                     complete=(
                         manifest.requested_start == start
-                        and manifest.requested_end == now
+                        and manifest.requested_end == aggregate_now
                     ),
                 )
                 self._expire_retention_limited_gaps(
                     symbol,
                     RawStream.AGGREGATE_TRADE.value,
-                    retention_floor=now - BINANCE_AGGREGATE_TRADE_REST_RETENTION,
-                    checked_at=now,
+                    retention_floor=aggregate_now - BINANCE_AGGREGATE_TRADE_REST_RETENTION,
+                    checked_at=aggregate_now,
                 )
             if (
                 "depth-snapshot" in self.config.streams
@@ -816,7 +915,7 @@ class ContinuousDerivativesArchiveService:
                 try:
                     snapshot_event = fetch_depth_snapshot_event(
                         symbol=symbol,
-                        clock=self.clock,
+                        clock=lambda: _utc(self.clock()),
                     )
                 except Exception as exc:
                     self._record_depth_snapshot_source_failure(
@@ -861,46 +960,6 @@ class ContinuousDerivativesArchiveService:
                 if self._orderbooks[symbol].last_update_id is not None:
                     book_sequences[symbol] = self._orderbooks[symbol].last_update_id
 
-        live_map = {
-            "agg-live": PublicStreamKind.AGG_TRADE,
-            "liquidation-live": PublicStreamKind.FORCE_ORDER,
-            "depth-live": PublicStreamKind.DIFF_DEPTH,
-        }
-        jobs = [
-            (symbol, kind) for symbol in self.config.symbols
-            for label, kind in live_map.items() if label in self.config.streams
-        ]
-        if jobs:
-            with ThreadPoolExecutor(max_workers=len(jobs), thread_name_prefix="alfred-archive") as pool:
-                futures = {pool.submit(self._collect_live, symbol, kind): (symbol, kind) for symbol, kind in jobs}
-                for future in as_completed(futures):
-                    manifest, values = future.result()
-                    key = f"{manifest.symbol}:{manifest.stream.value}:LIVE"
-                    partitions[key] = manifest.dataset_id
-                    stream_health[key] = (
-                        FeedHealth.DEGRADED
-                        if values["gaps"] or values["dropped"]
-                        else _quality_feed_health(manifest.quality_status)
-                    )
-                    received += values["received"]
-                    written += int(values["written"])
-                    dropped += values["dropped"]
-                    reconnects += values["reconnects"]
-                    resyncs += int(values.get("resyncs", 0))
-                    gaps += values["gaps"]
-                    queue_peak = max(queue_peak, int(values["queue_peak_size"]))
-                    if values.get("receive_latency_ms") is not None:
-                        receive_latencies.append(float(values["receive_latency_ms"]))
-                    if values.get("write_latency_ms") is not None:
-                        write_latencies.append(float(values["write_latency_ms"]))
-                    if values.get("last_event"):
-                        last_events[key] = str(values["last_event"])
-                    if manifest.stream is RawStream.AGGREGATE_TRADE and values.get("last_sequence") is not None:
-                        last_agg[manifest.symbol] = int(values["last_sequence"])
-                    if manifest.stream is RawStream.DEPTH_DIFF and self._orderbooks[manifest.symbol].last_update_id is not None:
-                        book_sequences[manifest.symbol] = self._orderbooks[manifest.symbol].last_update_id
-                    if values.get("snapshot_dataset_id"):
-                        partitions[f"{manifest.symbol}:{RawStream.DEPTH_SNAPSHOT.value}"] = str(values["snapshot_dataset_id"])
         ended = _utc(self.clock())
         if dropped:
             gaps += 1
@@ -965,6 +1024,10 @@ class ContinuousDerivativesArchiveService:
                 # proven by one explicit, complete public range rather than
                 # inferred from disjoint checkpoints.
                 start = min(start, *(gap.start_time for gap in recoverable_gaps))
+            # Keep each candle recovery request bounded to this cycle's
+            # lookback.  The gap remains explicit when its older portion is
+            # outside the current recovery budget.
+            start = max(start, completed_end - self.config.rest_lookback)
             if start >= completed_end:
                 continue
             dataset = getter(symbol, self.config.period, start, completed_end)
@@ -1321,7 +1384,7 @@ class ContinuousDerivativesArchiveService:
             try:
                 snapshot_event = fetch_depth_snapshot_event(
                     symbol=symbol,
-                    clock=self.clock,
+                    clock=lambda: _utc(self.clock()),
                 )
             except Exception as exc:
                 self._record_depth_snapshot_source_failure(

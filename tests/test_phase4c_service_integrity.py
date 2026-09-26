@@ -1153,6 +1153,54 @@ def test_rest_recovery_excludes_ids_already_archived_by_live_stream(
     assert captured["excluded"] == frozenset({77})
 
 
+def test_aggregate_rest_range_uses_fresh_retention_clock_sample(
+    tmp_path, monkeypatch
+):
+    operations, low, raw = _stores(tmp_path)
+    clock_values = iter(
+        (
+            T0,
+            T0 + timedelta(seconds=10),
+            T0 + timedelta(seconds=20),
+            T0 + timedelta(seconds=30),
+            T0 + timedelta(seconds=40),
+        )
+    )
+    captured = {}
+
+    def exact_empty_range(
+        archive, *, symbol, start, end, dataset_version, excluded_sequences=None
+    ):
+        captured.update(start=start, end=end)
+        return archive.record_unavailable(
+            dataset_id="fresh-retention-clock",
+            symbol=symbol,
+            stream=RawStream.AGGREGATE_TRADE,
+            requested_start=start,
+            requested_end=end,
+            reason="PUBLIC_SOURCE_RETURNED_NO_AGGREGATE_TRADES",
+            dataset_version=dataset_version,
+        )
+
+    monkeypatch.setattr(
+        "alfred_trader.derivatives.service.archive_aggregate_trades",
+        exact_empty_range,
+    )
+    service = ContinuousDerivativesArchiveService(
+        config=ArchiveServiceConfig(
+            symbols=("BTCUSDT",), streams=("agg",),
+            mode=CollectorMode.ONCE, duration_seconds=0,
+        ),
+        operations=operations, low_store=low, raw_archive=raw,
+        clock=lambda: next(clock_values),
+    )
+
+    service._default_cycle(None)
+
+    assert captured["end"] == T0 + timedelta(seconds=30)
+    assert captured["start"] == T0 + timedelta(seconds=20) - timedelta(hours=1)
+
+
 def test_aggregate_rest_archiver_filters_existing_source_ids(tmp_path):
     archive = ParquetRawArchive(tmp_path / "raw", clock=lambda: T0)
     metadata = SimpleNamespace(
@@ -1571,6 +1619,54 @@ def test_depth_snapshot_write_failure_is_labeled_storage(
         value.event == "STORAGE_FAILURE"
         for value in operations.alerts(limit=100)
     )
+
+
+def test_depth_snapshot_service_adapts_clock_to_millisecond_precision(
+    tmp_path, monkeypatch
+):
+    operations, low, raw = _stores(tmp_path)
+    observed = {}
+
+    def fail_fetch(*, symbol, clock, **_):
+        observed["clock"] = clock()
+        raise RuntimeError("stop after clock inspection")
+
+    monkeypatch.setattr(service_module, "fetch_depth_snapshot_event", fail_fetch)
+    service = ContinuousDerivativesArchiveService(
+        config=ArchiveServiceConfig(
+            symbols=("BTCUSDT",), streams=("depth-snapshot",),
+            mode=CollectorMode.ONCE, duration_seconds=0,
+        ),
+        operations=operations, low_store=low, raw_archive=raw,
+        collector_id="snapshot-clock-precision", clock=lambda: T0.replace(microsecond=123456),
+    )
+
+    with pytest.raises(RuntimeError, match="clock inspection"):
+        service._default_cycle(None)
+
+    assert observed["clock"].microsecond == 123000
+
+
+def test_depth_snapshot_writer_uses_event_quality_status(tmp_path):
+    _, _, raw = _stores(tmp_path)
+    event = RawArchiveEvent(
+        source="BINANCE_USDTM_PUBLIC",
+        symbol="BTCUSDT",
+        market_type=MarketType.PERPETUAL,
+        stream=RawStream.DEPTH_SNAPSHOT,
+        event_time=T0,
+        received_time=T0,
+        stored_time=T0,
+        point_in_time_available_at=T0,
+        payload={"lastUpdateId": 100, "bids": [], "asks": []},
+        sequence=100,
+        quality_status=DataQualityStatus.VALID,
+    )
+
+    manifest = collectors.write_depth_snapshot_event(raw, event=event)
+
+    assert manifest.row_count == 1
+    assert manifest.quality_status is DataQualityStatus.VALID
 
 
 def test_live_depth_snapshot_network_failure_keeps_source_classification(

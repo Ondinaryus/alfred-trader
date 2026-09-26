@@ -424,6 +424,43 @@ def test_status_snapshot_and_daily_operations_summary_projection(tmp_path):
     assert "Archive projection" in render_status_text(payload)
 
 
+def test_restart_does_not_rewrite_existing_closed_day_summary(tmp_path):
+    config = _config(tmp_path)
+    store = ArchiveOperationsStore(config.operations_db, clock=lambda: T0)
+    summary = DailyOperationsSummary(
+        day=date(2026, 9, 25),
+        archive_id=config.archive_id,
+        created_at=T0,
+        service_uptime_pct=100.0,
+        orderbook_valid_pct=None,
+        aggregate_trade_connected_pct=None,
+        liquidation_connected_pct=None,
+        critical_alert_count=0,
+        warning_count=0,
+        unresolved_gap_count=0,
+        restart_count=0,
+        events_received=0,
+        events_written=0,
+        events_dropped=0,
+        bytes_written=0,
+        archive_bytes=0,
+        readiness_day=0,
+    )
+    assert store.save_daily_operations_summary(summary)
+    supervisor = ServiceSupervisor(
+        config=config,
+        operations=store,
+        collector_factory=lambda *_args: None,
+        logger=configure_rotating_operational_logger(config.log_path),
+        service_instance_id="service-summary",
+        pid=1234,
+    )
+
+    supervisor._persist_closed_day(summary.day)
+
+    assert store.daily_operations_summaries(archive_id=config.archive_id) == (summary,)
+
+
 def test_rotating_operational_log_is_bounded(tmp_path):
     target = tmp_path / "service.jsonl"
     logger = configure_rotating_operational_logger(

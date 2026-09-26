@@ -653,6 +653,16 @@ class ServiceSupervisor:
                 signal.signal(code, handler)
 
     def _persist_closed_day(self, day: date) -> None:
+        # Closed-day summaries are immutable evidence.  A restart on the same
+        # UTC day must not recompute the prior summary with a different
+        # ``created_at`` and turn normal idempotent startup into a crash.
+        if any(
+            item.day == day
+            for item in self.operations.daily_operations_summaries(
+                archive_id=self.config.archive_id
+            )
+        ):
+            return
         summary = build_daily_operations_summary(
             self.operations,
             archive_root=self.config.raw_root,

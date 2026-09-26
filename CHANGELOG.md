@@ -4,9 +4,23 @@ This file records user-visible and research-infrastructure changes. Historical
 results and immutable experiment artifacts are not rewritten when a release is
 cut.
 
-Current repository release: `v0.4d`
+Current repository release: `v0.4d.1`
 
 Next planned release: not scheduled
+
+## [v0.4d.1] - 2026-09-27
+
+### Phase 4D.1 - Collector Runtime Stability Hotfix
+
+- Live bounded WebSocket capture now starts before bounded historical REST
+  recovery, so stale backfills cannot indefinitely delay live evidence.
+- Bounded recovery and Binance aggregate-trade 48-hour retention boundaries
+  are enforced without claiming unavailable historical coverage.
+- Startup is idempotent for immutable daily operational summaries.
+- Depth snapshot timestamps are normalized to millisecond precision and the
+  snapshot writer uses the validated event quality status.
+- No archive evidence, operational summaries, or data gaps were deleted or
+  rewritten; existing gaps remain durable research evidence.
 
 ## [v0.4d] - 2026-09-26
 
