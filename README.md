@@ -1,4 +1,4 @@
-# ALFRED Trader — Phase 4C Durable Derivatives Archive
+# ALFRED Trader — Phase 4D Always-On Derivatives Operations
 
 ALFRED Trader is an understandable, risk-first crypto research application. It
 retains the transparent `LONG` / `SHORT` / `WAIT` rules as frozen Baseline A and
@@ -143,32 +143,32 @@ range caching. Derivatives requests persist complete immutable dataset versions
 with typed market metadata and SHA-256 content fingerprints, so experiments can
 identify their exact candle, mark, index, and funding inputs.
 
-## Operate the Phase 4C derivatives archive
+## Operate the Phase 4D derivatives archive
 
 The collector uses public Binance USD-M market-data endpoints only. It is a
-foreground service: importing ALFRED or opening Streamlit never starts it. From
-the repository root on Windows, the exact long-running command is:
+supervised foreground service: importing ALFRED or opening Streamlit never
+starts it. From the repository root:
 
 ```powershell
-.\.venv\Scripts\python.exe -m alfred_trader.derivatives.collectors run --continuous
+python -m alfred_trader.derivatives.service_runner run
 ```
 
 Useful operational commands are:
 
 ```powershell
-# One complete collection/checkpoint cycle
-.\.venv\Scripts\python.exe -m alfred_trader.derivatives.collectors once
+# Process, source health, and public-only environment checks
+python -m alfred_trader.derivatives.service_runner status
+python -m alfred_trader.derivatives.service_runner health
+python -m alfred_trader.derivatives.service_runner self-test
 
-# Bounded foreground verification
-.\.venv\Scripts\python.exe -m alfred_trader.derivatives.collectors run --duration 3600
-
-# Durable process/checkpoint state and machine-readable health
-.\.venv\Scripts\python.exe -m alfred_trader.derivatives.collectors status
-.\.venv\Scripts\python.exe -m alfred_trader.derivatives.collectors health --json
-
-# Ask the running process to stop cleanly
-.\.venv\Scripts\python.exe -m alfred_trader.derivatives.collectors stop
+# Identity-validated cooperative stop; never kills by PID
+python -m alfred_trader.derivatives.service_runner stop
 ```
+
+The original Phase 4C collector commands remain available for bounded legacy
+jobs. Repository-relative Windows wrappers and the manual Task Scheduler
+runbook are documented in
+[`docs/PHASE_4D_ALWAYS_ON_OPERATIONS.md`](docs/PHASE_4D_ALWAYS_ON_OPERATIONS.md).
 
 `Ctrl+C` is also graceful. A single-owner SQLite lease prevents concurrent
 writers; checkpoints, heartbeats, runtime intervals, reconnects, local alerts,
@@ -433,6 +433,9 @@ heartbeats/watchdogs, bounded queues, reconnect accounting, typed gaps and
 recovery, crash quarantine/fingerprint audit, daily seals, incremental feature
 resume/rebuild, granular readiness, non-mutating Evolution evidence, and
 foreground service/health CLI behavior.
+Phase 4D coverage adds supervised states, bounded restart backoff,
+identity-safe stopping, offline gaps, durable alerts, disk/log guards, growth
+projections, daily process summaries, and the collector-reliability-v1 gate.
 
 ## CI and controlled releases
 
@@ -445,8 +448,8 @@ Releases are human-initiated by pushing an intentional `v*` tag that points to
 an already reviewed commit. The release workflow calls the same complete CI
 verification before creating a GitHub release with the repository-scoped
 `GITHUB_TOKEN`; it cannot train/promote a model or enable trading. See
-[`CHANGELOG.md`](CHANGELOG.md) for the current `v0.4c` history and next planned
-`v0.4d` entry. Branch, pull-request, and publication rules are binding in
+[`CHANGELOG.md`](CHANGELOG.md) for the current `v0.4d` history. Branch,
+pull-request, and publication rules are binding in
 [`AGENTS.md`](AGENTS.md).
 
 Future verified phases are published from an authenticated, PRIVATE GitHub
@@ -510,9 +513,9 @@ Parquet data, logs, caches, and unclassified model artifacts remain untracked.
 - Historical full books and complete liquidation tapes are unavailable before
   ALFRED's forward archive. No observed liquidation in a short window is not a
   zero-liquidity observation.
-- Phase 4C is continuous only while its foreground process, host, disk, clock,
-  and network remain healthy. Host sleep/offline time is recorded as a gap and
-  source-limited WebSocket history cannot be reconstructed afterward.
+- Phase 4D remains continuous only while its supervised process, host, disk,
+  clock, and network remain healthy. Host sleep/offline time is recorded as a
+  gap and source-limited WebSocket history cannot be reconstructed afterward.
 - The current durable batch writer runs synchronously inside the stream event
   callback. The WebSocket client can buffer while a Parquet part is committed,
   but there is no dedicated writer thread or broker; sustained write stalls
@@ -528,8 +531,8 @@ Parquet data, logs, caches, and unclassified model artifacts remain untracked.
 - Earlier overlapping raw parts remain immutable on disk. The derived canonical
   event index prevents their source identities from being double-counted by
   health/features, but does not rewrite or delete physical evidence.
-- Phase 4C installs no Windows service, cloud worker, deletion policy, or
-  external alert transport; operators must keep the documented command alive.
+- Phase 4D installs no Windows service or cloud worker automatically; operators
+  must configure Task Scheduler manually. It never deletes raw evidence.
 
 ## Intentionally excluded
 
@@ -547,12 +550,11 @@ Parquet data, logs, caches, and unclassified model artifacts remain untracked.
 
 ## Exact next task
 
-Run the public-only continuous collector under a supervised, always-on process
-manager and add an external alert transport for stopped/stale source-specific
-heartbeats. This is the highest-value next task because the 90-day gate cannot
-be earned while the current workstation collector is stopped. It must not add
-exchange credentials, model training, promotion, or trading authority, and it
-must leave `E-P4B-0001` in `PLANNED / DATA_ACCUMULATING`.
+After Phase 4D has accumulated evidence and passed both frozen gates, begin
+Phase 5 with a separately versioned, point-in-time derivatives research dataset
+and a human-reviewed experiment plan. Do not retrain, promote, or alter the
+active trading path until that experiment completes the normal validation and
+Evolution lifecycle.
 
 The Phase 3 architecture remains binding. Its first experiment did not earn
 promotion, so Baseline A remains frozen and all model artifacts remain research

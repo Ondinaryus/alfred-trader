@@ -4,15 +4,33 @@ This file records user-visible and research-infrastructure changes. Historical
 results and immutable experiment artifacts are not rewritten when a release is
 cut.
 
-Current repository release: `v0.4c`
+Current repository release: `v0.4d`
 
-Next planned release: `v0.4d`
+Next planned release: not scheduled
 
-## [v0.4d] - Unreleased
+## [v0.4d] - 2026-09-26
 
-- Reserved for reviewed changes accepted after the Phase 4C foundation.
-- No experiment, model, strategy, or Evolution candidate is implied to be
-  promoted by this placeholder.
+### Phase 4D - Always-On Collector Operations
+
+- Added a persistent service runner around the unchanged Phase 4C collector,
+  with explicit lifecycle states, identity-safe cooperative stopping, bounded
+  exponential restart backoff, crash-loop failure, host-offline gaps, rotating
+  structured logs, telemetry, disk guard, and archive-growth projections.
+- Added durable deduplicated local alerts plus an optional sanitized generic
+  webhook. Cooldowns count repeated events without alert storms; escalation,
+  recovery, and reopened incidents remain visible. Webhook failures cannot stop
+  collection and no external credential is required.
+- Added daily operational summaries and the separate frozen
+  `collector-reliability-v1` gate. Future derivatives ML requires both process
+  reliability and `derivatives-readiness-v2-source-cadence`; passing either
+  gate starts no training or promotion.
+- Added repository-relative Windows start/stop/status/health helpers, public
+  REST/WebSocket self-test, supervised-service visibility in Streamlit, and a
+  manual Task Scheduler runbook. No scheduled task or Windows service is
+  installed automatically.
+- Preserved the frozen Phase 3/4A/4B results, immutable Phase 4C archive
+  evidence, Protected Constitution, public-only Binance boundary, and disabled
+  real-money trading. Phase 5 was not started.
 
 ## [v0.4c] - 2026-09-25
 

@@ -273,6 +273,31 @@ Only after every frozen data gate passes may a separately authorized task
 preregister the technical-only versus `derivatives-features-v1` experiment.
 Do not start Phase 5 automatically.
 
+## Phase 4D — Always-on collector operations
+
+Status: **implemented as reliability infrastructure; data accumulating; no
+training or promotion**. The runbook is
+[PHASE_4D_ALWAYS_ON_OPERATIONS.md](PHASE_4D_ALWAYS_ON_OPERATIONS.md).
+
+- supervised `RUNNING` / `STOPPED` / `DEGRADED` / `RESTARTING` / `FAILED`
+  lifecycle with bounded exponential crash restart and identity-safe stopping
+- heartbeat/watchdog integration, host-offline gaps, source-specific recovery,
+  disk guard, rotating operational logs, archive growth projections, and daily
+  process summaries
+- durable sanitized INFO/WARNING/CRITICAL alerts with cooldown, escalation,
+  recovery, reopening, and optional generic webhook delivery
+- frozen `collector-reliability-v1` gate, separate from the existing
+  `derivatives-readiness-v2-source-cadence` gate; future derivatives ML must
+  pass both, and neither gate authorizes training or promotion
+- repository-relative Windows helpers and a manual Task Scheduler runbook;
+  no OS service or scheduled task is installed automatically
+- Streamlit service/alert health visibility and factual Evolution observations
+  only; `E-P4B-0001` remains `PLANNED / DATA_ACCUMULATING`
+
+The next task is a separately versioned, human-reviewed Phase 5 research plan
+after the archive has accumulated and both frozen gates have passed. Phase 5
+must not begin automatically.
+
 ## Phase 5 — News / event intelligence
 - official announcements
 - event provider adapters

@@ -21,9 +21,10 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator, Mapping, Sequence
 
 
-OPERATIONS_SCHEMA_VERSION = 3
+OPERATIONS_SCHEMA_VERSION = 4
 OPERATIONS_DATASET_VERSION = "derivatives-archive-operations-v1"
 DAILY_SUMMARY_POLICY_VERSION = "derivatives-daily-summary-v4"
+DAILY_OPERATIONS_POLICY_VERSION = "derivatives-daily-operations-v1"
 REGIME_CATALOG_VERSION = "derivatives-regime-catalog-v1"
 
 
@@ -64,6 +65,23 @@ class CollectorStatus(str, Enum):
     FAILED = "FAILED"
 
 
+class ServiceState(str, Enum):
+    """Persisted state of the Phase 4D process supervisor.
+
+    This is intentionally separate from :class:`CollectorStatus`: a
+    collector can be stopped while its supervisor is backing off before a
+    bounded restart.
+    """
+
+    STOPPED = "STOPPED"
+    STARTING = "STARTING"
+    RUNNING = "RUNNING"
+    DEGRADED = "DEGRADED"
+    RESTARTING = "RESTARTING"
+    FAILED = "FAILED"
+    STOPPING = "STOPPING"
+
+
 class FeedHealth(str, Enum):
     HEALTHY = "HEALTHY"
     DEGRADED = "DEGRADED"
@@ -79,6 +97,7 @@ class GapReason(str, Enum):
     SOURCE_RETENTION_LIMIT = "SOURCE_RETENTION_LIMIT"
     ORDERBOOK_SEQUENCE_BREAK = "ORDERBOOK_SEQUENCE_BREAK"
     LOCAL_PROCESS_DOWN = "LOCAL_PROCESS_DOWN"
+    HOST_OFFLINE = "HOST_OFFLINE"
     STORAGE_FAILURE = "STORAGE_FAILURE"
     BACKPRESSURE_DROP = "BACKPRESSURE_DROP"
     UNKNOWN = "UNKNOWN"
@@ -322,6 +341,119 @@ class StorageHealth:
     manifest_ok: bool
     warning: bool
     reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ServiceStatus:
+    """Durable identity and health of one local service-runner instance."""
+
+    service_instance_id: str
+    archive_id: str
+    collector_instance_id: str | None
+    pid: int
+    started_at: datetime
+    last_state_change: datetime
+    state: ServiceState
+    restart_count: int = 0
+    crash_count: int = 0
+    last_exit_code: int | None = None
+    last_failure_reason: str | None = None
+    last_successful_heartbeat: datetime | None = None
+    telemetry: Mapping[str, int | float] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in ("started_at", "last_state_change"):
+            object.__setattr__(self, name, _utc(getattr(self, name), name))
+        if self.last_successful_heartbeat is not None:
+            object.__setattr__(
+                self,
+                "last_successful_heartbeat",
+                _utc(self.last_successful_heartbeat, "last_successful_heartbeat"),
+            )
+        object.__setattr__(self, "state", ServiceState(self.state))
+        if not self.service_instance_id.strip() or not self.archive_id.strip():
+            raise ValueError("Service and archive identities cannot be empty.")
+        if self.pid <= 0:
+            raise ValueError("Service PID must be positive.")
+        if self.last_state_change < self.started_at:
+            raise ValueError("Service state change cannot predate service start.")
+        if self.restart_count < 0 or self.crash_count < 0:
+            raise ValueError("Service restart/crash counters cannot be negative.")
+        normalized: dict[str, int | float] = {}
+        for key, value in self.telemetry.items():
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                raise ValueError("Service telemetry values must be numeric.")
+            if value < 0:
+                raise ValueError("Service telemetry counters cannot be negative.")
+            normalized[str(key)] = value
+        object.__setattr__(self, "telemetry", normalized)
+
+    @property
+    def active(self) -> bool:
+        return self.state in {
+            ServiceState.STARTING,
+            ServiceState.RUNNING,
+            ServiceState.DEGRADED,
+            ServiceState.RESTARTING,
+            ServiceState.STOPPING,
+        }
+
+
+@dataclass(frozen=True)
+class DailyOperationsSummary:
+    """Immutable UTC-day summary of the collection *process* itself."""
+
+    day: date
+    archive_id: str
+    created_at: datetime
+    service_uptime_pct: float
+    orderbook_valid_pct: float | None
+    aggregate_trade_connected_pct: float | None
+    liquidation_connected_pct: float | None
+    critical_alert_count: int
+    warning_count: int
+    unresolved_gap_count: int
+    restart_count: int
+    events_received: int
+    events_written: int
+    events_dropped: int
+    bytes_written: int
+    archive_bytes: int
+    readiness_day: float
+    policy_version: str = DAILY_OPERATIONS_POLICY_VERSION
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "created_at", _utc(self.created_at, "created_at"))
+        if not self.archive_id.strip():
+            raise ValueError("archive_id cannot be empty.")
+        percentages = (
+            self.service_uptime_pct,
+            self.orderbook_valid_pct,
+            self.aggregate_trade_connected_pct,
+            self.liquidation_connected_pct,
+        )
+        if any(value is not None and not 0 <= value <= 100 for value in percentages):
+            raise ValueError("Operational percentages must be within [0, 100].")
+        counters = (
+            self.critical_alert_count,
+            self.warning_count,
+            self.unresolved_gap_count,
+            self.restart_count,
+            self.events_received,
+            self.events_written,
+            self.events_dropped,
+            self.bytes_written,
+            self.archive_bytes,
+        )
+        if any(value < 0 for value in counters) or self.readiness_day < 0:
+            raise ValueError("Operational summary counters cannot be negative.")
+
+    @property
+    def fingerprint(self) -> str:
+        payload = asdict(self)
+        payload["day"] = self.day.isoformat()
+        payload["created_at"] = self.created_at.isoformat()
+        return hashlib.sha256(_json(payload).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -738,6 +870,55 @@ class ArchiveOperationsStore:
                     payload_json TEXT NOT NULL, fingerprint TEXT NOT NULL,
                     PRIMARY KEY(dataset_id, dataset_version)
                 );
+                CREATE TABLE IF NOT EXISTS service_instances (
+                    service_instance_id TEXT PRIMARY KEY,
+                    archive_id TEXT NOT NULL,
+                    collector_instance_id TEXT,
+                    pid INTEGER NOT NULL,
+                    started_at TEXT NOT NULL,
+                    last_state_change TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    restart_count INTEGER NOT NULL,
+                    crash_count INTEGER NOT NULL,
+                    last_exit_code INTEGER,
+                    last_failure_reason TEXT,
+                    last_successful_heartbeat TEXT,
+                    telemetry_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_service_instances_latest
+                    ON service_instances(archive_id, started_at DESC);
+                CREATE TABLE IF NOT EXISTS service_state_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    service_instance_id TEXT NOT NULL,
+                    archive_id TEXT NOT NULL,
+                    collector_instance_id TEXT,
+                    pid INTEGER NOT NULL,
+                    state TEXT NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    restart_count INTEGER NOT NULL,
+                    crash_count INTEGER NOT NULL,
+                    last_exit_code INTEGER,
+                    failure_reason TEXT,
+                    telemetry_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_service_state_history
+                    ON service_state_history(service_instance_id, timestamp);
+                CREATE TABLE IF NOT EXISTS service_stop_requests (
+                    archive_id TEXT PRIMARY KEY,
+                    service_instance_id TEXT NOT NULL,
+                    pid INTEGER NOT NULL,
+                    service_started_at TEXT NOT NULL,
+                    requested_at TEXT NOT NULL,
+                    requested_by TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS daily_operations_summaries (
+                    day TEXT NOT NULL,
+                    archive_id TEXT NOT NULL,
+                    policy_version TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    PRIMARY KEY(day, archive_id, policy_version)
+                );
                 """
             )
             heartbeat_columns = {
@@ -1118,6 +1299,51 @@ class ArchiveOperationsStore:
                     value.receive_latency_ms, value.write_latency_ms,
                 ),
             )
+
+    def metrics(
+        self,
+        *,
+        collector_id: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> tuple[OperationalMetric, ...]:
+        clauses: list[str] = []
+        values: list[object] = []
+        if collector_id is not None:
+            clauses.append("collector_id=?")
+            values.append(collector_id)
+        if start is not None:
+            clauses.append("timestamp>=?")
+            values.append(_iso(start))
+        if end is not None:
+            clauses.append("timestamp<=?")
+            values.append(_iso(end))
+        query = "SELECT * FROM operational_metrics"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY timestamp,id"
+        with self._connection() as c:
+            rows = c.execute(query, tuple(values)).fetchall()
+        return tuple(
+            OperationalMetric(
+                collector_id=str(row["collector_id"]),
+                timestamp=_from_iso(str(row["timestamp"])),
+                symbol=str(row["symbol"]), stream=str(row["stream"]),
+                events_received=int(row["events_received"]),
+                events_written=int(row["events_written"]),
+                events_dropped=int(row["events_dropped"]),
+                rows_archived=int(row["rows_archived"]),
+                reconnects=int(row["reconnects"]),
+                resyncs=int(row["resyncs"]),
+                gap_count=int(row["gap_count"]),
+                storage_bytes=int(row["storage_bytes"]),
+                queue_size=int(row["queue_size"]),
+                queue_capacity=int(row["queue_capacity"]),
+                receive_latency_ms=row["receive_latency_ms"],
+                write_latency_ms=row["write_latency_ms"],
+            )
+            for row in rows
+        )
 
     def emit_alert(self, value: LocalAlert) -> bool:
         with self._connection() as c:
@@ -1581,6 +1807,284 @@ class ArchiveOperationsStore:
             )
         return True
 
+    def save_service_status(self, value: ServiceStatus) -> bool:
+        """Persist one supervisor snapshot and append genuine state changes.
+
+        The PID/start tuple is immutable for an instance.  This is the durable
+        token used by cooperative stop operations, so a recycled PID alone can
+        never identify an ALFRED service.
+        """
+
+        allowed = {
+            ServiceState.STARTING: {
+                ServiceState.STARTING, ServiceState.RUNNING,
+                ServiceState.DEGRADED, ServiceState.RESTARTING,
+                ServiceState.STOPPING, ServiceState.FAILED,
+            },
+            ServiceState.RUNNING: {
+                ServiceState.RUNNING, ServiceState.DEGRADED,
+                ServiceState.RESTARTING, ServiceState.STOPPING,
+                ServiceState.FAILED,
+            },
+            ServiceState.DEGRADED: {
+                ServiceState.DEGRADED, ServiceState.RUNNING,
+                ServiceState.RESTARTING, ServiceState.STOPPING,
+                ServiceState.FAILED,
+            },
+            ServiceState.RESTARTING: {
+                ServiceState.RESTARTING, ServiceState.STARTING,
+                ServiceState.RUNNING, ServiceState.STOPPING,
+                ServiceState.FAILED,
+            },
+            ServiceState.STOPPING: {
+                ServiceState.STOPPING, ServiceState.STOPPED,
+                ServiceState.FAILED,
+            },
+            ServiceState.STOPPED: {ServiceState.STOPPED},
+            ServiceState.FAILED: {ServiceState.FAILED},
+        }
+        with self._connection() as c:
+            row = c.execute(
+                "SELECT * FROM service_instances WHERE service_instance_id=?",
+                (value.service_instance_id,),
+            ).fetchone()
+            changed = row is None or str(row["state"]) != value.state.value
+            if row is not None:
+                if (
+                    str(row["archive_id"]) != value.archive_id
+                    or int(row["pid"]) != value.pid
+                    or str(row["started_at"]) != _iso(value.started_at)
+                ):
+                    raise ValueError("Service instance PID/start identity is immutable.")
+                prior = ServiceState(str(row["state"]))
+                if value.state not in allowed[prior]:
+                    raise ValueError(
+                        f"Invalid service transition {prior.value}->{value.state.value}."
+                    )
+                if value.restart_count < int(row["restart_count"]):
+                    raise ValueError("Service restart_count cannot decrease.")
+                if value.crash_count < int(row["crash_count"]):
+                    raise ValueError("Service crash_count cannot decrease.")
+                if value.last_state_change < _from_iso(str(row["last_state_change"])):
+                    raise ValueError("Service state time cannot move backward.")
+            c.execute(
+                """INSERT INTO service_instances (
+                   service_instance_id,archive_id,collector_instance_id,pid,
+                   started_at,last_state_change,state,restart_count,crash_count,
+                   last_exit_code,last_failure_reason,last_successful_heartbeat,
+                   telemetry_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(service_instance_id) DO UPDATE SET
+                   collector_instance_id=excluded.collector_instance_id,
+                   last_state_change=excluded.last_state_change,
+                   state=excluded.state,restart_count=excluded.restart_count,
+                   crash_count=excluded.crash_count,
+                   last_exit_code=excluded.last_exit_code,
+                   last_failure_reason=excluded.last_failure_reason,
+                   last_successful_heartbeat=excluded.last_successful_heartbeat,
+                   telemetry_json=excluded.telemetry_json""",
+                (
+                    value.service_instance_id, value.archive_id,
+                    value.collector_instance_id, value.pid,
+                    _iso(value.started_at), _iso(value.last_state_change),
+                    value.state.value, value.restart_count, value.crash_count,
+                    value.last_exit_code, value.last_failure_reason,
+                    _iso(value.last_successful_heartbeat), _json(value.telemetry),
+                ),
+            )
+            if changed:
+                c.execute(
+                    """INSERT INTO service_state_history (
+                       service_instance_id,archive_id,collector_instance_id,pid,
+                       state,timestamp,restart_count,crash_count,last_exit_code,
+                       failure_reason,telemetry_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        value.service_instance_id, value.archive_id,
+                        value.collector_instance_id, value.pid,
+                        value.state.value, _iso(value.last_state_change),
+                        value.restart_count, value.crash_count,
+                        value.last_exit_code, value.last_failure_reason,
+                        _json(value.telemetry),
+                    ),
+                )
+        return changed
+
+    @staticmethod
+    def _service_from_row(row: sqlite3.Row) -> ServiceStatus:
+        return ServiceStatus(
+            service_instance_id=str(row["service_instance_id"]),
+            archive_id=str(row["archive_id"]),
+            collector_instance_id=row["collector_instance_id"],
+            pid=int(row["pid"]),
+            started_at=_from_iso(str(row["started_at"])),
+            last_state_change=_from_iso(str(row["last_state_change"])),
+            state=ServiceState(str(row["state"])),
+            restart_count=int(row["restart_count"]),
+            crash_count=int(row["crash_count"]),
+            last_exit_code=(
+                None if row["last_exit_code"] is None
+                else int(row["last_exit_code"])
+            ),
+            last_failure_reason=row["last_failure_reason"],
+            last_successful_heartbeat=_from_iso(row["last_successful_heartbeat"]),
+            telemetry=json.loads(str(row["telemetry_json"])),
+        )
+
+    def latest_service_status(self, archive_id: str) -> ServiceStatus | None:
+        with self._connection() as c:
+            row = c.execute(
+                """SELECT * FROM service_instances WHERE archive_id=?
+                   ORDER BY started_at DESC LIMIT 1""",
+                (archive_id,),
+            ).fetchone()
+        return None if row is None else self._service_from_row(row)
+
+    def service_status(self, service_instance_id: str) -> ServiceStatus | None:
+        with self._connection() as c:
+            row = c.execute(
+                "SELECT * FROM service_instances WHERE service_instance_id=?",
+                (service_instance_id,),
+            ).fetchone()
+        return None if row is None else self._service_from_row(row)
+
+    def service_state_history(
+        self, service_instance_id: str
+    ) -> tuple[Mapping[str, object], ...]:
+        with self._connection() as c:
+            rows = c.execute(
+                """SELECT * FROM service_state_history
+                   WHERE service_instance_id=? ORDER BY id""",
+                (service_instance_id,),
+            ).fetchall()
+        return tuple(
+            {
+                "state": ServiceState(str(row["state"])),
+                "timestamp": _from_iso(str(row["timestamp"])),
+                "collector_instance_id": row["collector_instance_id"],
+                "restart_count": int(row["restart_count"]),
+                "crash_count": int(row["crash_count"]),
+                "last_exit_code": row["last_exit_code"],
+                "failure_reason": row["failure_reason"],
+                "telemetry": json.loads(str(row["telemetry_json"])),
+            }
+            for row in rows
+        )
+
+    def request_service_stop(
+        self,
+        archive_id: str,
+        *,
+        service_instance_id: str,
+        pid: int,
+        started_at: datetime,
+        requested_by: str = "CLI",
+        at: datetime | None = None,
+    ) -> bool:
+        """Request a cooperative stop only for an exact persisted identity."""
+
+        moment = _utc(at or self._clock())
+        started = _utc(started_at, "started_at")
+        with self._connection() as c:
+            row = c.execute(
+                """SELECT * FROM service_instances
+                   WHERE archive_id=? ORDER BY started_at DESC LIMIT 1""",
+                (archive_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            current = self._service_from_row(row)
+            if (
+                current.service_instance_id != service_instance_id
+                or current.pid != pid
+                or current.started_at != started
+                or not current.active
+            ):
+                return False
+            c.execute(
+                """INSERT INTO service_stop_requests VALUES (?,?,?,?,?,?)
+                   ON CONFLICT(archive_id) DO UPDATE SET
+                   service_instance_id=excluded.service_instance_id,
+                   pid=excluded.pid,service_started_at=excluded.service_started_at,
+                   requested_at=excluded.requested_at,
+                   requested_by=excluded.requested_by""",
+                (
+                    archive_id, service_instance_id, pid, _iso(started),
+                    _iso(moment), requested_by,
+                ),
+            )
+            # Preserve the Phase 4C collector's cooperative stop path.  No OS
+            # process is signalled or killed here.
+            c.execute(
+                "INSERT OR REPLACE INTO stop_requests VALUES (?,?,?)",
+                (archive_id, _iso(moment), requested_by),
+            )
+        return True
+
+    def service_stop_requested(
+        self, archive_id: str, service_instance_id: str
+    ) -> bool:
+        with self._connection() as c:
+            row = c.execute(
+                """SELECT service_instance_id FROM service_stop_requests
+                   WHERE archive_id=?""",
+                (archive_id,),
+            ).fetchone()
+        return row is not None and str(row["service_instance_id"]) == service_instance_id
+
+    def clear_service_stop_request(
+        self, archive_id: str, service_instance_id: str
+    ) -> None:
+        with self._connection() as c:
+            c.execute(
+                """DELETE FROM service_stop_requests
+                   WHERE archive_id=? AND service_instance_id=?""",
+                (archive_id, service_instance_id),
+            )
+
+    def save_daily_operations_summary(
+        self, value: DailyOperationsSummary
+    ) -> bool:
+        payload = asdict(value)
+        payload.update(
+            day=value.day.isoformat(), created_at=value.created_at.isoformat()
+        )
+        with self._connection() as c:
+            row = c.execute(
+                """SELECT fingerprint FROM daily_operations_summaries
+                   WHERE day=? AND archive_id=? AND policy_version=?""",
+                (value.day.isoformat(), value.archive_id, value.policy_version),
+            ).fetchone()
+            if row is not None:
+                if str(row["fingerprint"]) != value.fingerprint:
+                    raise ValueError("Daily operations summary is immutable.")
+                return False
+            c.execute(
+                "INSERT INTO daily_operations_summaries VALUES (?,?,?,?,?)",
+                (
+                    value.day.isoformat(), value.archive_id,
+                    value.policy_version, _json(payload), value.fingerprint,
+                ),
+            )
+        return True
+
+    def daily_operations_summaries(
+        self, *, archive_id: str | None = None
+    ) -> tuple[DailyOperationsSummary, ...]:
+        query = "SELECT payload_json FROM daily_operations_summaries"
+        values: tuple[object, ...] = ()
+        if archive_id is not None:
+            query += " WHERE archive_id=?"
+            values = (archive_id,)
+        query += " ORDER BY day,archive_id"
+        with self._connection() as c:
+            rows = c.execute(query, values).fetchall()
+        result = []
+        for row in rows:
+            payload = json.loads(str(row["payload_json"]))
+            payload["day"] = date.fromisoformat(payload["day"])
+            payload["created_at"] = _from_iso(payload["created_at"])
+            result.append(DailyOperationsSummary(**payload))
+        return tuple(result)
+
     def request_stop(self, archive_id: str, *, requested_by: str = "CLI", at: datetime | None = None) -> None:
         with self._connection() as c:
             c.execute(
@@ -1753,27 +2257,33 @@ class StructuredOperationalLogger:
         *,
         event: str,
         severity: str = "INFO",
+        service_instance_id: str | None = None,
         collector_id: str | None = None,
+        component: str | None = None,
         symbol: str | None = None,
         stream: str | None = None,
+        message: str | None = None,
         details: Mapping[str, object] | None = None,
     ) -> None:
         payload = {
-            "timestamp": utc_now().isoformat(), "collector_id": collector_id,
+            "timestamp": utc_now().isoformat(),
+            "service_instance_id": service_instance_id,
+            "collector_id": collector_id, "component": component,
             "symbol": symbol, "stream": stream, "severity": severity,
-            "event": event, "details": dict(details or {}),
+            "event": event, "message": message,
+            "details": dict(details or {}),
         }
         level = getattr(logging, severity.upper(), logging.INFO)
         self.logger.log(level, _json(payload))
 
 
 __all__ = [
-    "DAILY_SUMMARY_POLICY_VERSION", "OPERATIONS_DATASET_VERSION", "OPERATIONS_SCHEMA_VERSION", "REGIME_CATALOG_VERSION", "AlertSeverity",
+    "DAILY_OPERATIONS_POLICY_VERSION", "DAILY_SUMMARY_POLICY_VERSION", "OPERATIONS_DATASET_VERSION", "OPERATIONS_SCHEMA_VERSION", "REGIME_CATALOG_VERSION", "AlertSeverity",
     "ArchiveOperationsStore", "BoundedEventQueue", "CollectorCheckpoint",
     "CollectorHeartbeat", "CollectorLease", "CollectorMode", "CollectorStatus",
-    "DailyArchiveSummary", "DailyDatasetSeal", "DataGap", "DerivativesResearchDatasetSeal", "FeatureProgress", "FeatureComponentProgress",
+    "DailyArchiveSummary", "DailyDatasetSeal", "DailyOperationsSummary", "DataGap", "DerivativesResearchDatasetSeal", "FeatureProgress", "FeatureComponentProgress",
     "FeedHealth", "FingerprintAudit", "FingerprintAuditStatus", "GapReason",
     "GapRecoveryStatus", "LeaseUnavailableError", "LocalAlert", "MarketRegimeEvidence", "OperationalMetric",
-    "ReconnectOutage", "RuntimeState", "StorageHealth", "StreamRuntimeInterval",
+    "ReconnectOutage", "RuntimeState", "ServiceState", "ServiceStatus", "StorageHealth", "StreamRuntimeInterval",
     "StructuredOperationalLogger", "coverage_pct", "covered_seconds", "utc_now",
 ]

@@ -88,6 +88,9 @@ _GAP_STREAM_BY_LABEL = {
 
 _HISTORICALLY_RECOVERABLE_STREAM_LABELS = {
     "oi", "taker", "global", "funding", "mark", "index", "agg",
+    # Live aggregate trades have a bounded public REST recovery path. The
+    # recovery planner still preserves any portion outside venue retention.
+    "agg-live",
 }
 
 _REST_STREAM_LABELS = frozenset(
@@ -174,6 +177,7 @@ class ArchiveServiceConfig:
     cycle_pause_seconds: float = 1.0
     minimum_free_bytes: int = 2_000_000_000
     minimum_free_pct: float = 5.0
+    startup_gap_reason: GapReason = GapReason.LOCAL_PROCESS_DOWN
 
     def __post_init__(self) -> None:
         mode = CollectorMode(self.mode)
@@ -200,6 +204,9 @@ class ArchiveServiceConfig:
             raise ValueError("Lease TTL must exceed the heartbeat interval.")
         object.__setattr__(self, "symbols", symbols)
         object.__setattr__(self, "mode", mode)
+        object.__setattr__(
+            self, "startup_gap_reason", GapReason(self.startup_gap_reason)
+        )
 
 
 @dataclass(frozen=True)
@@ -426,6 +433,8 @@ class ContinuousDerivativesArchiveService:
         self._cycle_runner = cycle_runner or self._default_cycle
         self._orderbooks = {symbol: LocalOrderBook(symbol) for symbol in config.symbols}
         self._live_session_lock = threading.Lock()
+        self._active_collectors_lock = threading.Lock()
+        self._active_collectors: set[BoundedPublicStreamCollector] = set()
         self._last_live_session_end: dict[tuple[str, RawStream], datetime] = {}
         self._last_checkpoint: CollectorCheckpoint | None = None
         self._last_heartbeat: CollectorHeartbeat | None = None
@@ -439,6 +448,15 @@ class ContinuousDerivativesArchiveService:
     def request_stop(self, reason: str = "STOP_REQUESTED") -> None:
         self._shutdown_reason = reason
         self._stop.set()
+        # A persisted stop used to be observed only between complete live
+        # chunks. Close active public sockets cooperatively so shutdown can
+        # flush the accepted bounded buffer and release the archive lease
+        # promptly. No process is killed and no authenticated connection is
+        # involved.
+        with self._active_collectors_lock:
+            active = tuple(self._active_collectors)
+        for collector in active:
+            collector.stop()
 
     def run(self) -> ServiceRunResult:
         started = _utc(self.clock())
@@ -1491,16 +1509,24 @@ class ContinuousDerivativesArchiveService:
                             )
                             pending_depth_snapshot = None
 
-        result = collector.start(
-            # Session event/runtime limits are independent of ``batch_size``;
-            # accepted events are durably flushed in immutable batches above.
-            on_event,
-            max_events=min(
-                self.config.max_events_per_chunk, self.config.queue_capacity
-            ),
-            max_runtime_seconds=self.config.live_chunk_seconds,
-            on_gap=on_stream_gap,
-        )
+        with self._active_collectors_lock:
+            self._active_collectors.add(collector)
+        try:
+            result = collector.start(
+                # Session event/runtime limits are independent of
+                # ``batch_size``; accepted events are durably flushed in
+                # immutable batches above.
+                on_event,
+                max_events=min(
+                    self.config.max_events_per_chunk,
+                    self.config.queue_capacity,
+                ),
+                max_runtime_seconds=self.config.live_chunk_seconds,
+                on_gap=on_stream_gap,
+            )
+        finally:
+            with self._active_collectors_lock:
+                self._active_collectors.discard(collector)
         if writer_errors:
             raise writer_errors[0]
         if source_errors:
@@ -2031,12 +2057,16 @@ class ContinuousDerivativesArchiveService:
                     )
                     gap = self._record_gap(
                         symbol=symbol, stream=stream, start=checkpoint.heartbeat_at,
-                        end=now, reason=GapReason.LOCAL_PROCESS_DOWN,
+                        end=now, reason=self.config.startup_gap_reason,
                         recoverable=recoverable,
                         details={
                             "stale_owner": stale_owner,
                             "previous_owner": checkpoint.collector_id,
                             "restart_kind": (
+                                "HOST_OFFLINE"
+                                if self.config.startup_gap_reason
+                                is GapReason.HOST_OFFLINE
+                                else
                                 "STALE_LEASE_RECOVERY"
                                 if stale_owner else "PROCESS_NOT_RUNNING"
                             ),

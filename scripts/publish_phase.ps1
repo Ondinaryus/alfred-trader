@@ -337,7 +337,10 @@ try {
     Write-Host 'Running compilation check...'
     Invoke-NativeChecked -Executable $Python -Arguments @('-m', 'compileall', '-q', 'alfred_trader', 'app.py', 'scripts/publication_policy.py') -Description 'Python compilation check'
     Write-Host 'Running import check...'
-    Invoke-NativeChecked -Executable $Python -Arguments @('-c', 'import app; import alfred_trader; import alfred_trader.derivatives; import alfred_trader.evolution; print("Import check: PASS")') -Description 'Application import check'
+    # Keep this expression free of nested quote characters. Windows PowerShell
+    # can strip embedded quotes when forwarding a native -c argument, turning
+    # an otherwise valid import smoke check into invalid Python.
+    Invoke-NativeChecked -Executable $Python -Arguments @('-c', 'import app; import alfred_trader; import alfred_trader.derivatives; import alfred_trader.evolution') -Description 'Application import check'
     Write-Host 'Running Streamlit workspace smoke checks...'
     Invoke-NativeChecked -Executable $Python -Arguments @('-m', 'pytest', '-q', 'tests/test_evolution_ui.py') -Description 'Streamlit smoke checks'
 

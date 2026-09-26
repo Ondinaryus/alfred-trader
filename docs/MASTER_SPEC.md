@@ -11,8 +11,9 @@ retrain that bundle or enable live trading. Phase 4B archives and replays public
 derivatives evidence, but does not change the frozen model feature signatures,
 claim a trading edge, or enable autonomous/live execution.
 Phase 4C can collect those public inputs continuously in a restart-safe,
-observable foreground process, but it cannot train, promote, trade, or weaken
-the Protected Constitution.
+observable foreground process, and Phase 4D supervises that process for
+months-long operation. Neither phase can train, promote, trade, or weaken the
+Protected Constitution.
 
 ## 1. Product vision
 
@@ -203,6 +204,34 @@ Phase 4C operations rules are binding:
   evidence as a versioned research dataset, but cannot
   grant training permission, mutate `E-P4B-0001`, open an untouched test,
   create/promote a candidate, or enable execution.
+
+Phase 4D operations rules are binding:
+
+- the service runner persists `RUNNING`, `STOPPED`, `DEGRADED`, `RESTARTING`,
+  and `FAILED` states and uses bounded exponential restart backoff; crash loops
+  fail closed rather than restarting forever;
+- stop requests require the persisted service instance, PID, and start-time
+  identity, then use the existing cooperative collector stop path. No bare PID
+  is ever killed;
+- stale heartbeat/checkpoint intervals become `HOST_OFFLINE` gaps. Recovery is
+  source-specific and may use only the documented public retention windows;
+  depth, liquidation, and unavailable high-frequency history are never
+  fabricated;
+- disk pressure requests controlled shutdown at the critical threshold and raw
+  evidence is never deleted. Operational logs rotate with bounded retention;
+- local sanitized alerts are durable and deduplicated with cooldown,
+  escalation, recovery, and reopening semantics. Generic webhook delivery is
+  optional and best effort; failure cannot stop collection;
+- daily process summaries and the frozen `collector-reliability-v1` gate are
+  separate from `derivatives-readiness-v2-source-cadence`. Future derivatives
+  ML requires both gates, but a passing pair never starts training, opens a
+  test, creates a candidate, promotes a model, or enables trading;
+- Streamlit and CLI health views are read-only. Evolution may record factual
+  reliability observations only, and `E-P4B-0001` remains
+  `PLANNED / DATA_ACCUMULATING / training_permitted=false`.
+
+The authoritative Phase 4D operator contract is
+[PHASE_4D_ALWAYS_ON_OPERATIONS.md](PHASE_4D_ALWAYS_ON_OPERATIONS.md).
 
 The current high-frequency writer is deliberately simple and synchronous. It
 has no background writer thread or external message broker; a Parquet commit

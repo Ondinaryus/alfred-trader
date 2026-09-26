@@ -45,6 +45,11 @@ from alfred_trader.derivatives.orderbook import (
 from alfred_trader.derivatives.raw_archive import ParquetRawArchive, RawStream
 from alfred_trader.derivatives.health import ArchiveHealthService
 from alfred_trader.derivatives.operations import ArchiveOperationsStore
+from alfred_trader.derivatives.service_runner import (
+    ServiceRunnerConfig,
+    current_reliability_report,
+    status_snapshot,
+)
 from alfred_trader.derivatives.storage import SQLiteDerivativesStore
 from alfred_trader.derivatives.readiness import (
     DERIVATIVES_READINESS_POLICY_VERSION,
@@ -532,6 +537,55 @@ def _render_derivatives_page() -> None:
         width="stretch",
         hide_index=True,
     )
+    st.subheader("ALWAYS-ON SERVICE HEALTH")
+    try:
+        runner_config = ServiceRunnerConfig.from_environment()
+        service_payload = status_snapshot(runner_config, operations, now=as_of)
+        service_columns = st.columns(5)
+        service_columns[0].metric("Service", str(service_payload["service_state"]))
+        service_columns[1].metric("Restarts", int(service_payload["restart_count"]))
+        service_columns[2].metric("Open gaps", int(service_payload["unresolved_gap_count"]))
+        service_columns[3].metric("Disk", str(service_payload["disk_level"] or "UNKNOWN"))
+        service_columns[4].metric(
+            "Archive",
+            (
+                "UNAVAILABLE"
+                if service_payload["archive_bytes"] is None
+                else f"{int(service_payload['archive_bytes']) / 1_000_000_000:.2f} GB"
+            ),
+        )
+        st.caption(
+            f"Last heartbeat: {service_payload['last_heartbeat'] or 'UNAVAILABLE'} · "
+            f"collector: {service_payload['collector_instance_id'] or 'STOPPED'}"
+        )
+        reliability = current_reliability_report(
+            runner_config, operations, now=as_of
+        )
+        if reliability.passed:
+            st.success("collector-reliability-v1: PASS")
+        else:
+            st.warning(
+                "collector-reliability-v1: FAIL · "
+                + "; ".join(reliability.failed_reasons[:4])
+            )
+        st.dataframe(
+            [
+                {"Check": name, "Status": "PASS" if passed else "FAIL"}
+                for name, passed in reliability.checks.items()
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+        if reliability.growth_projection is not None and reliability.growth_projection.available:
+            projection = reliability.growth_projection
+            st.caption(
+                "Archive growth: "
+                f"{projection.bytes_per_day:,.0f} bytes/day · "
+                f"{projection.projected_gb_30_days:.3f} GB/30d · "
+                f"{projection.projected_gb_90_days:.3f} GB/90d"
+            )
+    except (OSError, sqlite3.Error, KeyError, ValueError) as exc:
+        st.info(f"Always-on service health is unavailable: {exc}")
     readiness_policy = DerivativesReadinessPolicy()
     readiness = evaluate_archive_readiness(
         symbol_health_rows, evaluated_at=as_of,
