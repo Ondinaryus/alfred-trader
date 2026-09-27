@@ -12,6 +12,11 @@ disabled and no Phase 3 model is retrained or promoted. Phase 4B's public
 derivatives foundation is now operated by the Phase 4C restart-safe archive
 service; data is still accumulating and its research gates have not passed.
 
+Phase 9 decision orchestration and public-data shadow trading are implemented as
+research-only infrastructure. Baseline and contextual challenger tracks are
+isolated, immutable DecisionTrace records are persisted, and no real execution,
+retraining, promotion, or Phase 10 work is enabled.
+
 ## Phase 0 — Current scaffold
 - deterministic demo snapshot
 - transparent LONG / SHORT / WAIT engine

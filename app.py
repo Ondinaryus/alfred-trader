@@ -82,6 +82,8 @@ from alfred_trader.phase8 import (
     build_unified_snapshot,
     refresh_current_inputs,
 )
+from alfred_trader.phase9 import ShadowStore, ShadowTrack, ShadowTradingRunner
+from alfred_trader.phase9.research import compare_traces
 from alfred_trader.ml.artifacts import (
     ArtifactStore,
     InferenceAuditLog,
@@ -860,6 +862,46 @@ def _render_phase8_page() -> None:
     st.write(list(snapshot.unknowns) or ["None"])
 
 
+def _render_phase9_page() -> None:
+    st.title("ALFRED Trader — Shadow Trading / Decision Intelligence")
+    st.warning("SHADOW ONLY — public read-only data; no authenticated endpoints and no real orders.")
+    store = ShadowStore(os.environ.get("ALFRED_PHASE9_DB", "data/phase9_shadow.sqlite3"))
+    if st.button("Run one public-data shadow cycle"):
+        with st.spinner("Refreshing bounded public inputs and recording immutable decisions..."):
+            result = ShadowTradingRunner(store).run_once(
+                as_of=datetime.now(timezone.utc), refresh_public_data=True
+            )
+        st.success(f"Generated {result['generated']} decisions; inserted {result['inserted']} new traces.")
+    positions = store.positions()
+    st.subheader("Current shadow positions")
+    st.dataframe([{
+        "Track": item.track.value, "Symbol": item.state.symbol,
+        "Direction": item.state.direction.value, "Entry": item.state.entry_price,
+        "Current": item.state.current_price, "Remaining": item.state.remaining_position_size,
+        "MFE": item.state.mfe, "MAE": item.state.mae,
+        "Regime at entry": item.regime_at_entry,
+        "Regime transitions": "; ".join(item.regime_transitions),
+    } for item in positions], width="stretch", hide_index=True)
+    traces = store.traces(limit=200)
+    st.subheader("Baseline vs challenger")
+    st.dataframe([{
+        "Track": item.track.value, "Decisions": item.decisions,
+        "Trades": item.trades, "Abstentions": item.abstentions,
+        "Context vetoes": item.contextual_vetoes, "Risk vetoes": item.risk_vetoes,
+        "Note": item.note,
+    } for item in compare_traces(traces)], width="stretch", hide_index=True)
+    st.subheader("Latest immutable DecisionTrace records")
+    st.dataframe([{
+        "Timestamp": item.get("timestamp"), "Symbol": item.get("symbol"),
+        "Track": item.get("track"), "Regime": item.get("regime"),
+        "Context": item.get("contextual_decision"),
+        "Final": item.get("final_shadow_action"),
+        "Unavailable": "; ".join(item.get("unavailable_inputs", ())),
+        "Reasons": "; ".join(item.get("reasons", ())),
+    } for item in traces[:50]], width="stretch", hide_index=True)
+    st.caption(f"Immutable traces: {store.trace_count()} · UNKNOWN inputs remain UNKNOWN; no statistical significance is claimed.")
+
+
 def _render_evolution_lab() -> None:
     """Beginner-facing view over isolated, controlled research memory."""
 
@@ -1633,6 +1675,7 @@ def main() -> None:
                 "On-chain & Narrative",
                 "New Token & Scam Risk",
                 "Unified Intelligence & Regime",
+                "Shadow Trading / Decision Intelligence",
                 "Evolution Lab",
             ),
         )
@@ -1653,6 +1696,9 @@ def main() -> None:
         return
     if workspace == "Unified Intelligence & Regime":
         _render_phase8_page()
+        return
+    if workspace == "Shadow Trading / Decision Intelligence":
+        _render_phase9_page()
         return
     if workspace == "Evolution Lab":
         _render_evolution_lab()

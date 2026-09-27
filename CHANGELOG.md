@@ -8,6 +8,17 @@ Current repository release: `v0.5.1`
 
 Next planned release: not scheduled
 
+## [Unreleased] — Phase 9 implementation
+
+- Added isolated baseline/challenger decision orchestration, immutable
+  DecisionTrace persistence, restart-safe public-data shadow positions, and a
+  read-only Shadow Trading / Decision Intelligence workspace.
+- No real orders, authenticated endpoints, retraining, promotion, or Phase 10
+  implementation was added.
+- Runtime validation produced 12 immutable traces (6 baseline and 6
+  challenger) with no opened shadow position; lifecycle behavior remains
+  test-covered and was not forced by changing thresholds.
+
 ## [Unreleased] — Phase 6 implementation
 
 - Added research-only on-chain and narrative contracts, public Bitcoin activity
