@@ -1,0 +1,23 @@
+[Unit]
+Description=ALFRED public derivatives collector
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=30min
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=alfred
+Group=alfred
+WorkingDirectory=/opt/alfred-trader
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/alfred-trader/.venv/bin/python -m alfred_trader.derivatives.service_runner run
+ExecStop=/opt/alfred-trader/.venv/bin/python -m alfred_trader.derivatives.service_runner stop
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=90s
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

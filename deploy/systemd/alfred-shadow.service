@@ -1,0 +1,23 @@
+[Unit]
+Description=ALFRED Phase 10 public-data shadow evidence runner
+Wants=network-online.target
+After=network-online.target alfred-derivatives.service
+StartLimitIntervalSec=30min
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=alfred
+Group=alfred
+WorkingDirectory=/opt/alfred-trader
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/alfred-trader/.venv/bin/python -m alfred_trader.phase10.service --interval-seconds 60
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=90s
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

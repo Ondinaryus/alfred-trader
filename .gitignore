@@ -52,6 +52,7 @@ dist/
 # ALFRED local runtime state. These files remain on disk and are not published.
 /CODEX_START_PROMPT.md
 /data/
+/backups/
 /scratch/
 /logs/
 /cache/
