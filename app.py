@@ -84,6 +84,8 @@ from alfred_trader.phase8 import (
 )
 from alfred_trader.phase9 import ShadowStore, ShadowTrack, ShadowTradingRunner
 from alfred_trader.phase9.research import compare_traces
+from alfred_trader.phase10 import EvidenceStore, ShadowEvidenceRunner
+from alfred_trader.phase10.research import summarize_outcomes
 from alfred_trader.ml.artifacts import (
     ArtifactStore,
     InferenceAuditLog,
@@ -902,6 +904,34 @@ def _render_phase9_page() -> None:
     st.caption(f"Immutable traces: {store.trace_count()} · UNKNOWN inputs remain UNKNOWN; no statistical significance is claimed.")
 
 
+def _render_phase10_page() -> None:
+    st.title("ALFRED Trader — Shadow Evidence Lab")
+    st.warning("EVIDENCE ONLY — no real orders, no retraining, and no automatic promotion.")
+    evidence = EvidenceStore(os.environ.get("ALFRED_PHASE10_DB", "data/phase10_shadow_evidence.sqlite3"))
+    runner = ShadowEvidenceRunner(evidence=evidence)
+    health = evidence.health()
+    if st.button("Run evidence cycle"):
+        result = runner.run_once(as_of=datetime.now(timezone.utc))
+        st.success(f"Observed {result['decisions_seen']} decisions; created {result['outcomes_created']} outcomes.")
+    st.subheader("Runner health")
+    st.json(None if health is None else {
+        "state": health.state, "last_heartbeat": health.last_heartbeat.isoformat(),
+        "cycles": health.cycles, "decisions_seen": health.decisions_seen,
+        "outcomes_created": health.outcomes_created,
+    })
+    outcomes = evidence.outcomes()
+    st.subheader("Baseline vs challenger evidence")
+    st.dataframe([item.__dict__ for item in summarize_outcomes(outcomes)], width="stretch", hide_index=True)
+    st.subheader("DecisionTrace → outcome records")
+    st.dataframe([{
+        "Trace": item.trace_id, "Track": item.track.value, "Symbol": item.symbol,
+        "Status": item.status.value, "PnL": item.net_pnl, "R": item.r_multiple,
+        "MFE": item.mfe, "MAE": item.mae, "Regime": item.regime_at_entry,
+        "Quality": "; ".join(filter(None, item.quality_notes)),
+    } for item in outcomes[-100:]], width="stretch", hide_index=True)
+    st.caption(f"Immutable outcomes: {evidence.outcome_count()} · Frozen windows: {len(evidence.windows())}")
+
+
 def _render_evolution_lab() -> None:
     """Beginner-facing view over isolated, controlled research memory."""
 
@@ -1676,6 +1706,7 @@ def main() -> None:
                 "New Token & Scam Risk",
                 "Unified Intelligence & Regime",
                 "Shadow Trading / Decision Intelligence",
+                "Shadow Evidence Lab",
                 "Evolution Lab",
             ),
         )
@@ -1699,6 +1730,9 @@ def main() -> None:
         return
     if workspace == "Shadow Trading / Decision Intelligence":
         _render_phase9_page()
+        return
+    if workspace == "Shadow Evidence Lab":
+        _render_phase10_page()
         return
     if workspace == "Evolution Lab":
         _render_evolution_lab()

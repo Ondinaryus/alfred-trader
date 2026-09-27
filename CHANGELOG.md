@@ -19,6 +19,17 @@ Next planned release: not scheduled
   challenger) with no opened shadow position; lifecycle behavior remains
   test-covered and was not forced by changing thresholds.
 
+## [Unreleased] — Phase 10 implementation
+
+- Added append-only Shadow Evidence Lab storage, outcome/counterfactual records,
+  frozen evaluation windows, supervised health state, descriptive metrics, and
+  factual Evolution Memory observations.
+- No thresholds, models, risk controls, traces, or live-trading controls were
+  changed.
+- Runtime validation completed four cycles with 18 immutable traces and 18
+  counterfactual outcome records, but opened no current-data shadow position.
+  No trade was forced and no threshold, model, or risk rule was changed.
+
 ## [Unreleased] — Phase 6 implementation
 
 - Added research-only on-chain and narrative contracts, public Bitcoin activity

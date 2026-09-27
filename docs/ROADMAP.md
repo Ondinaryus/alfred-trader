@@ -17,6 +17,11 @@ research-only infrastructure. Baseline and contextual challenger tracks are
 isolated, immutable DecisionTrace records are persisted, and no real execution,
 retraining, promotion, or Phase 10 work is enabled.
 
+Phase 10 adds append-only shadow outcome evidence, supervised runner health,
+frozen evaluation windows, descriptive baseline/challenger metrics, and factual
+Evolution observations. It does not alter Phase 9 traces, thresholds, risk
+limits, models, or live-trading controls.
+
 ## Phase 0 — Current scaffold
 - deterministic demo snapshot
 - transparent LONG / SHORT / WAIT engine
