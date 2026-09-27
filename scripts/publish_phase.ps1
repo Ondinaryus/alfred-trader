@@ -417,7 +417,7 @@ try {
     else {
         Write-Host 'Resuming verified local publication commit; no duplicate commit will be created.'
     }
-    $CommitHash = (& git rev-parse HEAD).Trim()
+    $CommitHash = if ($Resuming) { $ReleaseCommit } else { (& git rev-parse HEAD).Trim() }
     if ($LASTEXITCODE -ne 0) {
         Stop-Publication 'Unable to resolve the release commit hash.'
     }
