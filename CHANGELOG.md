@@ -4,17 +4,24 @@ This file records user-visible and research-infrastructure changes. Historical
 results and immutable experiment artifacts are not rewritten when a release is
 cut.
 
-Current repository release: `v0.4d.1`
+Current repository release: `v0.5.1`
 
 Next planned release: not scheduled
 
-## [Unreleased] — Phase 5 implementation
+## [v0.5.1] - 2026-09-27
 
-- Added research-only News/Event/Macro contracts, public source adapters,
-  append-only fingerprinted storage, source health, point-in-time snapshots,
-  and leakage-safe event-study tooling.
-- Added a read-only News & Macro Streamlit workspace. No event or macro record
-  is connected to Entry, Exit, Risk, trading, retraining, or promotion.
+### Phase 5.1 - News Macro Source Reliability Hotfix
+
+- Replaced the invalid Binance announcements RSS integration with the official
+  public CMS listing endpoint.
+- Added bounded current-year Treasury yield XML ingestion and public FRED
+  SP500/NASDAQCOM/VIXCLS series.
+- Added the DTWEXBGS broad trade-weighted USD series as an explicitly labeled
+  proxy, never as ICE DXY.
+- Kept BLS CPI and Employment Situation feeds explicit `UNAVAILABLE` when the
+  public endpoint returns HTTP 403; no access controls or CAPTCHA were bypassed.
+- Preserved all receipt-time point-in-time rules, raw evidence, provenance,
+  fingerprints, and explicit source health states.
 
 ## [v0.4d.1] - 2026-09-27
 

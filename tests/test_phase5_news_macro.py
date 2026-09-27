@@ -6,7 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from alfred_trader.news.adapters import RssFeedAdapter, SourceUnavailableError
+from alfred_trader.news.adapters import (
+    RssFeedAdapter, SourceUnavailableError, StooqMarketAdapter,
+)
+from alfred_trader.news.binance import BinanceAnnouncementsAdapter
+from alfred_trader.news.fred import FredSeriesAdapter
 from alfred_trader.news.contracts import (
     AvailabilityStatus,
     EventCategory,
@@ -127,6 +131,41 @@ def test_ingestion_isolates_source_failure_without_demo_fallback(tmp_path):
     assert result == {"sources": 2, "events": 1, "macro": 0, "unavailable": 1}
     assert {health.source for health in store.health()} == {"good", "bad"}
     assert next(health for health in store.health() if health.source == "bad").status is AvailabilityStatus.UNAVAILABLE
+
+
+def test_stooq_series_have_independent_source_health_keys():
+    assert [StooqMarketAdapter(category).source for category in (
+        MacroCategory.DXY, MacroCategory.SP500, MacroCategory.NASDAQ, MacroCategory.VIX,
+    )] == ["Stooq DXY", "Stooq SP500", "Stooq NASDAQ", "Stooq VIX"]
+
+
+def test_binance_cms_json_adapter_preserves_official_listing_provenance(monkeypatch):
+    body = b'''{"code":"000000","data":{"catalogs":[{"articles":[{"id":7,"code":"abc123","title":"Binance Will List TEST","releaseDate":1767355200000}]}]}}'''
+
+    class Response(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *_): self.close()
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda *args, **kwargs: Response(body))
+    result = BinanceAnnouncementsAdapter().fetch(received_at=T0 + timedelta(minutes=2))
+    assert len(result.events) == 1
+    assert result.events[0].category is EventCategory.LISTING
+    assert result.events[0].provenance_url.endswith("articleCode=abc123")
+    assert result.events[0].received_at == T0 + timedelta(minutes=2)
+
+
+def test_fred_adapter_parses_observation_date_and_labels_dollar_proxy(monkeypatch):
+    body = b"observation_date,DTWEXBGS\n2026-01-02,121.5\n"
+
+    class Response(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *_): self.close()
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda *args, **kwargs: Response(body))
+    result = FredSeriesAdapter(MacroCategory.USD_DOLLAR_PROXY).fetch(received_at=T0)
+    assert result.macro[0].unit == "broad_trade_weighted_usd_proxy"
+    assert result.macro[0].effective_at == T0.replace(hour=0)
+    assert result.macro[0].received_at == T0
 
 
 def test_event_study_uses_only_pre_event_baseline_and_post_event_prices():

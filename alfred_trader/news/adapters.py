@@ -7,6 +7,7 @@ import io
 import json
 import urllib.error
 import urllib.request
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -98,7 +99,7 @@ class RssFeedAdapter:
                 received_at=received, raw_payload=raw,
             ))
         health = SourceHealth(self.source, self.reliability,
-                              AvailabilityStatus.AVAILABLE if records else AvailabilityStatus.PARTIAL,
+                              AvailabilityStatus.HEALTHY if records else AvailabilityStatus.DEGRADED,
                               received, records_seen=len(records),
                               last_published_at=max((r.published_at for r in records), default=None))
         return AdapterResult(self.source, tuple(records), health=health)
@@ -111,7 +112,10 @@ class StooqMarketAdapter:
 
     def __init__(self, category: MacroCategory, *, timeout_seconds: float = 10.0) -> None:
         self.category, self.timeout_seconds = category, timeout_seconds
-        self.source = "Stooq"
+        # Keep each market series independently observable.  Sharing one
+        # health key would let the last attempted series hide failures from
+        # the other three series.
+        self.source = f"Stooq {category.value}"
         self.reliability = SourceReliability.STRUCTURED_PROVIDER
 
     def fetch(self, *, received_at: datetime | None = None) -> AdapterResult:
@@ -138,8 +142,8 @@ class StooqMarketAdapter:
                 effective_at=effective, value=value, unit="index_close",
                 raw_payload=dict(row),
             ))
-        return AdapterResult("Stooq", macro=tuple(records), health=SourceHealth(
-            "Stooq", SourceReliability.STRUCTURED_PROVIDER,
+        return AdapterResult(self.source, macro=tuple(records), health=SourceHealth(
+            self.source, SourceReliability.STRUCTURED_PROVIDER,
             AvailabilityStatus.AVAILABLE if records else AvailabilityStatus.PARTIAL,
             received, records_seen=len(records), coverage_start=(records[0].effective_at if records else None),
             coverage_end=(records[-1].effective_at if records else None),
@@ -151,6 +155,7 @@ class TreasuryYieldAdapter:
 
     def __init__(self, *, year: int | None = None, timeout_seconds: float = 10.0) -> None:
         self.year, self.timeout_seconds = year, timeout_seconds
+        self.month = None
         self.source = "US Treasury"
         self.reliability = SourceReliability.OFFICIAL
 
@@ -159,9 +164,25 @@ class TreasuryYieldAdapter:
         year = (self.year or received.year)
         url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
                f"pages/xml?data=daily_treasury_yield_curve&field_tdr_date_value={year}")
+        payload = None
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(
+                    urllib.request.Request(url, headers={"User-Agent": "ALFRED-Trader-Phase5/1.0"}),
+                    timeout=self.timeout_seconds,
+                ) as response:
+                    payload = response.read()
+                break
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                last_error = exc
+                if attempt < 2:
+                    time.sleep(1.0 * (attempt + 1))
         try:
-            with urllib.request.urlopen(url, timeout=self.timeout_seconds) as response:
-                root = ElementTree.fromstring(response.read())
+            if payload is None:
+                assert last_error is not None
+                raise last_error
+            root = ElementTree.fromstring(payload)
         except (urllib.error.URLError, TimeoutError, OSError, ElementTree.ParseError) as exc:
             raise SourceUnavailableError(f"US Treasury yields unavailable: {exc}") from exc
         records: list[MacroRecord] = []
@@ -177,6 +198,8 @@ class TreasuryYieldAdapter:
                 value = float(values.get("BC_10YEAR", ""))
             except ValueError:
                 continue
+            if self.month is not None and effective.month != self.month:
+                continue
             records.append(MacroRecord(
                 record_id=f"treasury:10y:{date_text}", category=MacroCategory.TREASURY_YIELD,
                 source="US Treasury", provenance_url=url, source_reliability=SourceReliability.OFFICIAL,
@@ -185,21 +208,25 @@ class TreasuryYieldAdapter:
             ))
         return AdapterResult("US Treasury", macro=tuple(records), health=SourceHealth(
             "US Treasury", SourceReliability.OFFICIAL,
-            AvailabilityStatus.AVAILABLE if records else AvailabilityStatus.PARTIAL,
+            AvailabilityStatus.HEALTHY if records else AvailabilityStatus.DEGRADED,
             received, records_seen=len(records), coverage_start=(records[0].effective_at if records else None),
             coverage_end=(records[-1].effective_at if records else None),
         ))
 
 
+from .binance import BinanceAnnouncementsAdapter
+from .fred import FredSeriesAdapter
+
+
 DEFAULT_ADAPTERS = (
-    RssFeedAdapter(source="Binance Announcements", url="https://www.binance.com/en/support/announcement/rss",
-                   category=EventCategory.EXCHANGE_ANNOUNCEMENT),
+    BinanceAnnouncementsAdapter(),
     RssFeedAdapter(source="SEC Press Releases", url="https://www.sec.gov/news/pressreleases.rss",
                    category=EventCategory.ETF_REGULATORY_LEGAL),
     RssFeedAdapter(source="Federal Reserve", url="https://www.federalreserve.gov/feeds/press_all.xml",
                    category=EventCategory.MACRO),
-    RssFeedAdapter(source="BLS", url="https://www.bls.gov/feed/bls_latest.rss", category=EventCategory.MACRO),
-    TreasuryYieldAdapter(),
-    StooqMarketAdapter(MacroCategory.DXY), StooqMarketAdapter(MacroCategory.SP500),
-    StooqMarketAdapter(MacroCategory.NASDAQ), StooqMarketAdapter(MacroCategory.VIX),
+    RssFeedAdapter(source="BLS CPI", url="https://www.bls.gov/feed/cpi.rss", category=EventCategory.MACRO),
+    RssFeedAdapter(source="BLS Employment Situation", url="https://www.bls.gov/feed/empsit.rss", category=EventCategory.MACRO),
+    TreasuryYieldAdapter(timeout_seconds=30.0),
+    FredSeriesAdapter(MacroCategory.SP500), FredSeriesAdapter(MacroCategory.NASDAQ),
+    FredSeriesAdapter(MacroCategory.VIX), FredSeriesAdapter(MacroCategory.USD_DOLLAR_PROXY),
 )

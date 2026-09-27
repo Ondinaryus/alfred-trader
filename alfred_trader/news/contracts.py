@@ -27,6 +27,8 @@ def fingerprint_payload(payload: Mapping[str, Any]) -> str:
 
 
 class AvailabilityStatus(str, Enum):
+    HEALTHY = "HEALTHY"
+    DEGRADED = "DEGRADED"
     AVAILABLE = "AVAILABLE"
     PARTIAL = "PARTIAL"
     STALE = "STALE"
@@ -66,6 +68,7 @@ class MacroCategory(str, Enum):
     SP500 = "SP500"
     NASDAQ = "NASDAQ"
     VIX = "VIX"
+    USD_DOLLAR_PROXY = "USD_DOLLAR_PROXY"
 
 
 class Importance(str, Enum):
