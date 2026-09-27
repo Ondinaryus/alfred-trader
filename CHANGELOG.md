@@ -15,6 +15,10 @@ Next planned release: not scheduled
   append-only evidence storage, snapshots, features, and event studies.
 - Added the read-only On-chain & Narrative Streamlit workspace. No wallet
   ownership, trading signal, model training, or autonomous promotion is added.
+- Added research-only Phase 7 new-token/pool discovery and scam/rug evidence
+  contracts, public GeckoTerminal/Dexscreener adapters, snapshots, separate
+  storage, and a Streamlit risk/provenance workspace. Unknown security evidence
+  remains UNKNOWN; no token is labeled safe.
 
 ## [v0.5.1] - 2026-09-27
 

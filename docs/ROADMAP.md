@@ -328,12 +328,19 @@ See [PHASE_6_ONCHAIN_NARRATIVE.md](PHASE_6_ONCHAIN_NARRATIVE.md).
   promotion, or autonomous action
 
 ## Phase 7 — Meme / new-token discovery
-- new DEX pools/pairs
-- organic vs paid attention
-- token security checks
-- rug/scam veto
-- transaction simulation
-- separate high-risk policy
+Status: **research-only discovery and evidence layer implemented; no trading or
+model use**. See [PHASE_7_TOKEN_DISCOVERY_RISK.md](PHASE_7_TOKEN_DISCOVERY_RISK.md).
+
+- public GeckoTerminal Ethereum/Solana new-pool observations and Dexscreener
+  token-profile discovery proxy
+- versioned TokenCandidate/PoolRecord/TokenRiskRecord contracts with raw
+  evidence, provenance, fingerprints, deduplication, and source health
+- point-in-time DiscoverySnapshot and ScamRiskSnapshot with transparent,
+  evidence-bounded risk components and explicit UNKNOWN states
+- Streamlit candidates, liquidity/volume, scam/rug evidence, and provenance
+  workspace
+- no safe labels, wallet/signing/simulation, Entry/Exit/Risk connection,
+  retraining, promotion, or autonomous action
 
 ## Phase 8 — Portfolio and advanced uncertainty
 - portfolio correlation risk

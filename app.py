@@ -72,6 +72,11 @@ from alfred_trader.market import BinancePublicMarketData, MarketDataError
 from alfred_trader.news import NewsMacroStore, build_snapshot
 from alfred_trader.phase6 import Phase6Store, build_narrative_features
 from alfred_trader.phase6.snapshots import build_snapshot as build_phase6_snapshot
+from alfred_trader.phase7 import Phase7Store
+from alfred_trader.phase7.snapshots import (
+    build_discovery_snapshot,
+    build_scam_risk_snapshot,
+)
 from alfred_trader.ml.artifacts import (
     ArtifactStore,
     InferenceAuditLog,
@@ -748,6 +753,53 @@ def _render_phase6_page() -> None:
         for x in snapshot.health
     ], width="stretch", hide_index=True)
     st.info("Missing data remains unavailable; whale observations are not ownership claims or directional signals.")
+
+
+def _render_phase7_page() -> None:
+    st.title("ALFRED Trader — New Token & Scam/Rug Research")
+    st.warning("RESEARCH ONLY — no wallet connection, signing, trading, or Entry/Exit/Risk integration.")
+    store = Phase7Store(os.environ.get("ALFRED_PHASE7_DB", "data/phase7_token_risk.sqlite3"))
+    as_of = datetime.now(timezone.utc)
+    discovery = build_discovery_snapshot(store, as_of)
+    risks = build_scam_risk_snapshot(store, as_of)
+    st.caption(f"Point-in-time snapshot as of {as_of.isoformat()} · {discovery.schema_version}")
+    st.subheader("New token candidates")
+    st.dataframe([
+        {"Chain": item.chain, "Token": item.token_address, "Source": item.source,
+         "Age (hours)": None if item.token_age_seconds is None else round(item.token_age_seconds / 3600, 2),
+         "Market cap": item.market_cap_usd, "FDV": item.fdv_usd,
+         "Provenance": item.provenance_url}
+        for item in discovery.candidates[-300:]
+    ], width="stretch", hide_index=True)
+    st.subheader("Liquidity and volume momentum observations")
+    st.dataframe([
+        {"Chain": item.chain, "Pool": item.pool_address, "DEX": item.dex,
+         "Token": item.base_token_address, "Liquidity USD": item.liquidity_usd,
+         "24h volume USD": item.volume_24h_usd, "Buys": item.buy_count,
+         "Sells": item.sell_count, "Created": item.created_at,
+         "Provenance": item.provenance_url}
+        for item in discovery.pools[-300:]
+    ], width="stretch", hide_index=True)
+    st.subheader("Scam/rug risk evidence")
+    st.caption("UNKNOWN is not low risk. No token is labeled safe.")
+    st.dataframe([
+        {"Chain": item.chain, "Token": item.token_address, "Risk level": item.risk_level.value,
+         "Risk score": item.risk_score, "Liquidity depth": item.liquidity_depth.value,
+         "Holder concentration": item.holder_concentration.value,
+         "LP lock/burn": item.lp_lock_or_burn.value,
+         "Admin permissions": item.admin_permissions.value,
+         "Honeypot indicators": item.honeypot_indicators.value,
+         "Reasons": "; ".join(item.reasons), "Provenance": item.provenance_url}
+        for item in risks.risks[-300:]
+    ], width="stretch", hide_index=True)
+    st.subheader("Source health and coverage")
+    st.dataframe([
+        {"Source": item.source, "Status": item.status.value, "Records": item.records_seen,
+         "Coverage start": item.coverage_start, "Coverage end": item.coverage_end,
+         "Error": item.error}
+        for item in discovery.health
+    ], width="stretch", hide_index=True)
+    st.info("Social/activity attention is discovery context only and is not proof of legitimacy, safety, or organic demand.")
 
 
 def _render_evolution_lab() -> None:
@@ -1521,6 +1573,7 @@ def main() -> None:
                 "Derivatives",
                 "News & Macro",
                 "On-chain & Narrative",
+                "New Token & Scam Risk",
                 "Evolution Lab",
             ),
         )
@@ -1535,6 +1588,9 @@ def main() -> None:
         return
     if workspace == "On-chain & Narrative":
         _render_phase6_page()
+        return
+    if workspace == "New Token & Scam Risk":
+        _render_phase7_page()
         return
     if workspace == "Evolution Lab":
         _render_evolution_lab()
