@@ -597,6 +597,11 @@ class SQLiteHistoricalCandleStore:
     # Concise synonym for storage-adapter callers.
     put = add_candles
 
+    def count_rows(self) -> int:
+        """Return cached candle count without changing any stored evidence."""
+        with self._connect() as connection:
+            return int(connection.execute("SELECT COUNT(*) FROM historical_candles").fetchone()[0])
+
     @staticmethod
     def _candle_values(source: str, candle: Candle) -> tuple[object, ...]:
         return (

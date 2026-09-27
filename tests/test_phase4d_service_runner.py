@@ -11,7 +11,10 @@ from alfred_trader.derivatives.archive import DerivativesArchiveStore
 from alfred_trader.derivatives.operations import (
     ArchiveOperationsStore,
     CollectorCheckpoint,
+    CollectorHeartbeat,
     DailyOperationsSummary,
+    CollectorStatus,
+    FeedHealth,
     GapReason,
     ServiceState,
     ServiceStatus,
@@ -31,6 +34,7 @@ from alfred_trader.derivatives.service_runner import (
     ServiceSupervisor,
     configure_rotating_operational_logger,
     main,
+    ProcessIdentity,
     render_status_text,
     run_self_test,
     status_snapshot,
@@ -172,6 +176,85 @@ def test_pid_instance_safe_stop_never_accepts_pid_only(tmp_path):
         started_at=T0,
     )
     assert store.service_stop_requested("archive", "service-a")
+
+
+def _save_live_status(store, config, *, heartbeat_at=T0, collector_id="collector-a"):
+    status = ServiceStatus(
+        "service-a", config.archive_id, collector_id, 4321,
+        T0, T0, ServiceState.RUNNING,
+        last_successful_heartbeat=heartbeat_at,
+    )
+    store.save_service_status(status)
+    store.save_heartbeat(CollectorHeartbeat(
+        collector_id=collector_id,
+        timestamp=heartbeat_at,
+        status=CollectorStatus.RUNNING,
+        rest_health=FeedHealth.HEALTHY,
+        websocket_health=FeedHealth.HEALTHY,
+        storage_health=FeedHealth.HEALTHY,
+    ))
+    return status
+
+
+def test_status_fails_closed_for_dead_process_and_emits_alert(tmp_path):
+    config = _config(tmp_path, host_offline_after_seconds=90)
+    store = ArchiveOperationsStore(config.operations_db)
+    _save_live_status(store, config)
+    payload = status_snapshot(
+        config, store, now=T0 + timedelta(seconds=5),
+        process_probe=lambda _pid: ProcessIdentity(4321, False, None),
+    )
+    assert payload["service_state"] == "FAILED"
+    assert payload["health_ok"] is False
+    assert payload["health_reason"] == "PROCESS_DEAD_OR_IDENTITY_MISMATCH"
+    assert any(item.event == "STALE_RUNNING_SERVICE" for item in store.alerts())
+
+
+def test_status_fails_closed_for_stale_heartbeat(tmp_path):
+    config = _config(tmp_path, host_offline_after_seconds=90)
+    store = ArchiveOperationsStore(config.operations_db)
+    _save_live_status(store, config, heartbeat_at=T0)
+    payload = status_snapshot(
+        config, store, now=T0 + timedelta(seconds=91),
+        process_probe=lambda _pid: ProcessIdentity(4321, True, T0),
+    )
+    assert payload["service_state"] == "STALE"
+    assert payload["collector_status"] == "STALE"
+    assert payload["health_reason"] == "HEARTBEAT_STALE"
+
+
+def test_status_accepts_valid_live_process_and_matching_identity(tmp_path):
+    config = _config(tmp_path)
+    store = ArchiveOperationsStore(config.operations_db)
+    _save_live_status(store, config)
+    payload = status_snapshot(
+        config, store, now=T0 + timedelta(seconds=5),
+        process_probe=lambda _pid: ProcessIdentity(4321, True, T0 + timedelta(seconds=1)),
+    )
+    assert payload["service_state"] == "RUNNING"
+    assert payload["collector_status"] == "RUNNING"
+    assert payload["health_ok"] is True
+
+
+def test_status_rejects_pid_reuse_or_collector_identity_mismatch(tmp_path):
+    config = _config(tmp_path)
+    store = ArchiveOperationsStore(config.operations_db)
+    _save_live_status(store, config, collector_id="collector-a")
+    payload = status_snapshot(
+        config, store, now=T0 + timedelta(seconds=5),
+        process_probe=lambda _pid: ProcessIdentity(4321, True, T0 + timedelta(hours=1)),
+    )
+    assert payload["health_ok"] is False
+    assert payload["health_reason"] == "PROCESS_DEAD_OR_IDENTITY_MISMATCH"
+
+    store = ArchiveOperationsStore(tmp_path / "mismatch.sqlite3")
+    status = _save_live_status(store, config, collector_id="collector-a")
+    store.save_service_status(replace(status, collector_instance_id="other-collector"))
+    payload = status_snapshot(
+        config, store, now=T0 + timedelta(seconds=5),
+        process_probe=lambda _pid: ProcessIdentity(4321, True, T0 + timedelta(seconds=1)),
+    )
+    assert payload["health_ok"] is False
 
 
 def test_restart_backoff_and_loop_protection_end_in_failed(tmp_path):
@@ -370,7 +453,8 @@ def test_status_and_stop_cli_contracts(tmp_path, capsys):
         "--archive-id", config.archive_id,
     ]
 
-    assert main(["status", *common]) == 0
+    # Persisted RUNNING without a live heartbeat/process is not healthy.
+    assert main(["status", *common]) == 1
     assert "ALFRED DERIVATIVES SERVICE" in capsys.readouterr().out
     assert main(["stop", *common]) == 0
     assert "no OS process was killed" in capsys.readouterr().out
@@ -388,7 +472,7 @@ def test_health_cli_reports_last_event_without_starting_collection(tmp_path, cap
         "--archive-id", config.archive_id,
     ]
 
-    assert main(["health", "--json", *common]) == 0
+    assert main(["health", "--json", *common]) == 1
     payload = capsys.readouterr().out
     assert '"symbols"' in payload
     assert not config.log_path.exists()

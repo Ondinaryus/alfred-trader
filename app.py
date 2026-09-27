@@ -77,6 +77,11 @@ from alfred_trader.phase7.snapshots import (
     build_discovery_snapshot,
     build_scam_risk_snapshot,
 )
+from alfred_trader.phase8 import (
+    Phase8Store,
+    build_unified_snapshot,
+    refresh_current_inputs,
+)
 from alfred_trader.ml.artifacts import (
     ArtifactStore,
     InferenceAuditLog,
@@ -800,6 +805,59 @@ def _render_phase7_page() -> None:
         for item in discovery.health
     ], width="stretch", hide_index=True)
     st.info("Social/activity attention is discovery context only and is not proof of legitimacy, safety, or organic demand.")
+
+
+def _render_phase8_page() -> None:
+    st.title("ALFRED Trader — Unified Intelligence & Regime")
+    st.warning("RESEARCH ONLY — this context does not change Entry, Exit, Risk, leverage, or execution.")
+    if st.button("Refresh current market and derivatives inputs"):
+        with st.spinner("Fetching bounded public market data and deriving new Phase 4 feature rows..."):
+            result = refresh_current_inputs()
+        st.success(
+            f"Refresh complete: {result.market.candles_inserted} candle rows and "
+            f"{result.derivatives.rows_inserted} derivative feature rows appended."
+        )
+    snapshot = build_unified_snapshot(
+        datetime.now(timezone.utc),
+        historical_path=os.environ.get("ALFRED_HISTORICAL_DB", "data/alfred_historical.sqlite3"),
+        derivatives_path=os.environ.get("ALFRED_DERIVATIVES_FEATURE_DB", "data/alfred_derivatives_features.sqlite3"),
+        news_path=os.environ.get("ALFRED_NEWS_DB", "data/news_macro.sqlite3"),
+        phase6_path=os.environ.get("ALFRED_PHASE6_DB", "data/phase6_intelligence.sqlite3"),
+        phase7_path=os.environ.get("ALFRED_PHASE7_DB", "data/phase7_token_risk.sqlite3"),
+    )
+    Phase8Store(os.environ.get("ALFRED_PHASE8_DB", "data/phase8_unified_intelligence.sqlite3")).save_snapshot(snapshot)
+    regime = snapshot.regime
+    st.subheader(f"Current regime: {regime.overall}")
+    st.caption(f"As of {snapshot.as_of.isoformat()} · heuristic confidence: {regime.confidence if regime.confidence is not None else 'UNKNOWN'}")
+    st.info(regime.confidence_method)
+    st.dataframe([{
+        "Dimension": "Trend", "State": regime.trend.value,
+    }, {"Dimension": "Volatility", "State": regime.volatility.value},
+    {"Dimension": "Liquidity", "State": regime.liquidity.value},
+    {"Dimension": "Derivatives positioning", "State": regime.derivatives_positioning.value},
+    {"Dimension": "Event/macro risk", "State": regime.event_macro_risk.value}], width="stretch", hide_index=True)
+    st.subheader("Supporting evidence")
+    st.write(list(regime.reasons) or ["No decisive evidence."])
+    st.write(list(regime.evidence))
+    st.subheader("Conflicting evidence")
+    st.write(list(snapshot.disagreements) or ["No detected conflict among fresh inputs."])
+    st.subheader("Domain availability and freshness")
+    st.dataframe([{
+        "Domain": component.domain, "Availability": component.availability.value,
+        "Freshness seconds": component.freshness_seconds, "Quality": component.quality,
+        "Confidence": component.confidence, "Unknowns": "; ".join(component.unknowns),
+        "Provenance": "; ".join(component.provenance[:3]),
+    } for component in (snapshot.market, snapshot.derivatives, snapshot.news_events,
+                        snapshot.macro, snapshot.on_chain, snapshot.narrative,
+                        snapshot.token_discovery)], width="stretch", hide_index=True)
+    st.subheader("Regime transition history")
+    transitions = Phase8Store(os.environ.get("ALFRED_PHASE8_DB", "data/phase8_unified_intelligence.sqlite3")).transitions()
+    st.dataframe([{
+        "As of": item.as_of, "Previous": item.previous_regime,
+        "New": item.new_regime, "Reasons": "; ".join(item.reasons),
+    } for item in transitions], width="stretch", hide_index=True)
+    st.subheader("Unknown inputs")
+    st.write(list(snapshot.unknowns) or ["None"])
 
 
 def _render_evolution_lab() -> None:
@@ -1574,6 +1632,7 @@ def main() -> None:
                 "News & Macro",
                 "On-chain & Narrative",
                 "New Token & Scam Risk",
+                "Unified Intelligence & Regime",
                 "Evolution Lab",
             ),
         )
@@ -1591,6 +1650,9 @@ def main() -> None:
         return
     if workspace == "New Token & Scam Risk":
         _render_phase7_page()
+        return
+    if workspace == "Unified Intelligence & Regime":
+        _render_phase8_page()
         return
     if workspace == "Evolution Lab":
         _render_evolution_lab()

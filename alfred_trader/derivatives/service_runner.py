@@ -8,6 +8,7 @@ Phase 4C :class:`ContinuousDerivativesArchiveService`.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import logging
 import math
@@ -241,6 +242,52 @@ class SelfTestCheck:
     passed: bool
     detail: str
     critical: bool = True
+
+
+@dataclass(frozen=True)
+class ProcessIdentity:
+    """Validated OS-process identity used by status/health checks."""
+
+    pid: int
+    alive: bool
+    started_at: datetime | None = None
+
+
+def probe_process_identity(pid: int) -> ProcessIdentity:
+    """Return process liveness and creation time without trusting PID alone.
+
+    Windows' creation timestamp is the PID-reuse guard.  On platforms where
+    that timestamp cannot be obtained, health fails closed rather than
+    declaring a persisted RUNNING state healthy.
+    """
+    if pid <= 0:
+        return ProcessIdentity(pid, False)
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except (OSError, ProcessLookupError):
+            return ProcessIdentity(pid, False)
+        return ProcessIdentity(pid, True, None)
+    handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return ProcessIdentity(pid, False)
+    try:
+        creation = ctypes.c_ulonglong()
+        exit_time = ctypes.c_ulonglong()
+        kernel_time = ctypes.c_ulonglong()
+        user_time = ctypes.c_ulonglong()
+        ok = ctypes.windll.kernel32.GetProcessTimes(
+            handle,
+            ctypes.byref(creation), ctypes.byref(exit_time),
+            ctypes.byref(kernel_time), ctypes.byref(user_time),
+        )
+        if not ok:
+            return ProcessIdentity(pid, True, None)
+        epoch = datetime(1601, 1, 1, tzinfo=timezone.utc)
+        created = epoch + timedelta(microseconds=creation.value / 10)
+        return ProcessIdentity(pid, True, created)
+    finally:
+        ctypes.windll.kernel32.CloseHandle(handle)
 
 
 class ManagedCollector(Protocol):
@@ -1029,6 +1076,7 @@ def status_snapshot(
     operations: ArchiveOperationsStore,
     *,
     now: datetime | None = None,
+    process_probe: Callable[[int], ProcessIdentity] = probe_process_identity,
 ) -> Mapping[str, object]:
     moment = _utc(now or utc_now())
     service = operations.latest_service_status(config.archive_id)
@@ -1041,6 +1089,62 @@ def status_snapshot(
     heartbeat = operations.latest_heartbeat(collector_id)
     checkpoint = operations.load_checkpoint(config.archive_id)
     gaps = operations.gaps(unresolved_only=True)
+    process = None if service is None else process_probe(service.pid)
+    heartbeat_age = (
+        None if heartbeat is None else max(0.0, (moment - heartbeat.timestamp).total_seconds())
+    )
+    identity_ok = bool(
+        service is not None
+        and process is not None
+        and process.alive
+        and process.started_at is not None
+        and service.started_at - timedelta(seconds=5)
+        <= process.started_at
+        <= service.started_at + timedelta(seconds=30)
+        and service.collector_instance_id is not None
+        and heartbeat is not None
+        and heartbeat.collector_id == service.collector_instance_id
+        and (lease is None or lease.owner_id == service.collector_instance_id)
+    )
+    heartbeat_fresh = bool(
+        heartbeat_age is not None
+        and heartbeat_age <= config.host_offline_after_seconds
+    )
+    health_reason = None
+    effective_service_state = ServiceState.STOPPED.value if service is None else service.state.value
+    effective_collector_status = None if heartbeat is None else heartbeat.status.value
+    health_ok = service is not None
+    if service is None:
+        health_reason = "NO_PERSISTED_SERVICE"
+    if service is not None and service.state in {ServiceState.RUNNING, ServiceState.DEGRADED}:
+        if not identity_ok:
+            health_ok = False
+            health_reason = "PROCESS_DEAD_OR_IDENTITY_MISMATCH"
+            effective_service_state = "FAILED"
+            effective_collector_status = "FAILED"
+        elif not heartbeat_fresh:
+            health_ok = False
+            health_reason = "HEARTBEAT_STALE"
+            effective_service_state = "STALE"
+            effective_collector_status = "STALE"
+        if not health_ok:
+            alert_key = f"STALE_RUNNING:{service.service_instance_id}:{health_reason}"
+            operations.emit_alert(LocalAlert(
+                alert_id=str(uuid.uuid5(uuid.NAMESPACE_URL, alert_key)),
+                timestamp=moment,
+                severity=AlertSeverity.CRITICAL,
+                event="STALE_RUNNING_SERVICE",
+                message=f"Persisted RUNNING state failed live process health: {health_reason}",
+                collector_id=service.collector_instance_id,
+                details={
+                    "service_instance_id": service.service_instance_id,
+                    "pid": service.pid,
+                    "process_alive": None if process is None else process.alive,
+                    "process_started_at": None if process is None or process.started_at is None else process.started_at.isoformat(),
+                    "heartbeat_age_seconds": heartbeat_age,
+                    "reason": health_reason,
+                },
+            ))
     try:
         disk = inspect_disk(config)
     except OSError:
@@ -1059,7 +1163,7 @@ def status_snapshot(
     return {
         "archive_id": config.archive_id,
         "service_state": (
-            ServiceState.STOPPED.value if service is None else service.state.value
+            effective_service_state
         ),
         "service_instance_id": (
             None if service is None else service.service_instance_id
@@ -1083,8 +1187,13 @@ def status_snapshot(
             None if heartbeat is None else heartbeat.timestamp.isoformat()
         ),
         "collector_status": (
-            None if heartbeat is None else heartbeat.status.value
+            effective_collector_status
         ),
+        "health_ok": health_ok,
+        "health_reason": health_reason,
+        "process_alive": None if process is None else process.alive,
+        "process_started_at": None if process is None or process.started_at is None else process.started_at.isoformat(),
+        "heartbeat_age_seconds": heartbeat_age,
         "restart_count": 0 if service is None else service.restart_count,
         "crash_count": 0 if service is None else service.crash_count,
         "last_exit_code": None if service is None else service.last_exit_code,
@@ -1347,13 +1456,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                         f"  {source['source']}: {source['status']} · "
                         f"coverage {coverage_text}"
                     )
-        return 0
+        return 0 if bool(payload["service"].get("health_ok")) else 1
     payload = status_snapshot(config, operations)
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
     else:
         print(render_status_text(payload))
-    return 0
+    return 0 if bool(payload.get("health_ok")) else 1
 
 
 if __name__ == "__main__":  # pragma: no cover - manual entry point

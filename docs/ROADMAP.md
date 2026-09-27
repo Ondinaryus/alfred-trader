@@ -343,12 +343,20 @@ model use**. See [PHASE_7_TOKEN_DISCOVERY_RISK.md](PHASE_7_TOKEN_DISCOVERY_RISK.
   retraining, promotion, or autonomous action
 
 ## Phase 8 — Portfolio and advanced uncertainty
-- portfolio correlation risk
-- quantile forecasts
-- conformal/calibrated uncertainty
-- critic model
-- model disagreement
-- regime-dependent ensembles
+Status: **Phase 8 unified intelligence and deterministic regime context
+implemented; research-only, no model or execution changes**.
+See [PHASE_8_UNIFIED_INTELLIGENCE.md](PHASE_8_UNIFIED_INTELLIGENCE.md).
+
+- point-in-time UnifiedIntelligenceSnapshot across market, derivatives,
+  news/macro, on-chain, narrative, and token-discovery domains
+- explicit freshness, provenance, quality, source health, UNKNOWN states, and
+  disagreement/conflict flags
+- deterministic RegimeSnapshot with hysteresis, minimum duration, and append-
+  only transition history
+- descriptive by-regime evaluation helpers and Unified Intelligence Streamlit
+  workspace
+- no Entry/Exit retraining, derivatives ML training, risk/leverage change,
+  promotion, autonomous action, or Phase 9 implementation
 
 ## Phase 9 — Controlled exchange execution
 Only after previous phases show acceptable paper/out-of-sample behavior.

@@ -19,6 +19,10 @@ Next planned release: not scheduled
   contracts, public GeckoTerminal/Dexscreener adapters, snapshots, separate
   storage, and a Streamlit risk/provenance workspace. Unknown security evidence
   remains UNKNOWN; no token is labeled safe.
+- Added research-only Phase 8 unified intelligence snapshots, deterministic
+  regime dimensions, stale/unavailable handling, disagreement flags, regime
+  hysteresis/transition history, descriptive regime evaluation, and a Unified
+  Intelligence Streamlit workspace. No Entry/Exit/Risk behavior changed.
 
 ## [v0.5.1] - 2026-09-27
 
