@@ -319,8 +319,8 @@ try {
             '--remote', $RemoteMainCommit, '--phase', $Phase, '--version', $Version
         ) -Description 'Resume commit ancestry and identity validation'
         $ExpectedReleaseMessage = "chore: publish ALFRED Trader $Phase ($Version)"
-        $ReleaseCommit = (& git log --format=%H --fixed-strings --grep=$ExpectedReleaseMessage HEAD | Select-Object -First 1).Trim()
-        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($ReleaseCommit)) {
+        $ReleaseCommit = [string]((& git log --format=%H --fixed-strings --grep=$ExpectedReleaseMessage HEAD | Select-Object -First 1)).Trim()
+        if ([string]::IsNullOrWhiteSpace($ReleaseCommit)) {
             Stop-Publication 'Unable to resolve the verified Phase release commit for resume.'
         }
         Invoke-NativeChecked -Executable $Python -Arguments @(
