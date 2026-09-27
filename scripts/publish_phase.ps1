@@ -6,7 +6,9 @@ param(
 
     [Parameter(Mandatory = $true)]
     [ValidatePattern('^Phase [0-9]+[A-Za-z]?(?:\.[0-9]+)? - [^\r\n]{3,100}$')]
-    [string] $Phase
+    [string] $Phase,
+
+    [switch] $Resume
 )
 
 Set-StrictMode -Version Latest
@@ -267,8 +269,18 @@ if (($Repository.nameWithOwner -split '/')[-1] -ne 'alfred-trader') {
 Invoke-NativeChecked -Executable 'git' -Arguments @('fetch', '--prune', 'origin', 'main') -Description 'Fetch of origin/main'
 $HeadCommit = (& git rev-parse 'HEAD').Trim()
 $RemoteMainCommit = (& git rev-parse 'refs/remotes/origin/main').Trim()
-if ($LASTEXITCODE -ne 0 -or $HeadCommit -ne $RemoteMainCommit) {
+if ($LASTEXITCODE -ne 0) {
+    Stop-Publication 'Unable to resolve local or verified origin/main commit.'
+}
+$Resuming = $false
+if ($HeadCommit -ne $RemoteMainCommit -and $Resume) {
+    $Resuming = $true
+}
+elseif ($HeadCommit -ne $RemoteMainCommit) {
     Stop-Publication 'Local main must start exactly at the verified origin/main commit.'
+}
+elseif ($Resume) {
+    Stop-Publication 'Resume requested but local main has no pending publication commit.'
 }
 
 if (Test-GitRefExists -Ref "refs/tags/$Version") {
@@ -300,7 +312,19 @@ $CandidateFile = [System.IO.Path]::GetTempFileName()
 try {
     # This scans every already tracked file plus every changed candidate.  The
     # helper emits paths only when it detects potential credential material.
-    Invoke-NativeChecked -Executable $Python -Arguments @($PolicyScript, 'prepare', '--root', $RepositoryRoot, '--output', $CandidateFile) -Description 'Allowlist, denylist, secret, and integrity preflight'
+    if ($Resuming) {
+        Invoke-NativeChecked -Executable $Python -Arguments @(
+            $PolicyScript, 'validate-resume', '--root', $RepositoryRoot,
+            '--remote', $RemoteMainCommit, '--phase', $Phase, '--version', $Version
+        ) -Description 'Resume commit ancestry and identity validation'
+        Invoke-NativeChecked -Executable $Python -Arguments @(
+            $PolicyScript, 'prepare-commit', '--root', $RepositoryRoot,
+            '--commit', 'HEAD', '--output', $CandidateFile
+        ) -Description 'Allowlist, denylist, secret, and integrity resume preflight'
+    }
+    else {
+        Invoke-NativeChecked -Executable $Python -Arguments @($PolicyScript, 'prepare', '--root', $RepositoryRoot, '--output', $CandidateFile) -Description 'Allowlist, denylist, secret, and integrity preflight'
+    }
 
     $IgnoredProbes = @(
         '.env',
@@ -348,7 +372,15 @@ try {
     # race.  The approved path set must remain byte-for-byte identical.
     $CandidateFileAfterTests = [System.IO.Path]::GetTempFileName()
     try {
-        Invoke-NativeChecked -Executable $Python -Arguments @($PolicyScript, 'prepare', '--root', $RepositoryRoot, '--output', $CandidateFileAfterTests) -Description 'Post-test publication preflight'
+        if ($Resuming) {
+            Invoke-NativeChecked -Executable $Python -Arguments @(
+                $PolicyScript, 'prepare-commit', '--root', $RepositoryRoot,
+                '--commit', 'HEAD', '--output', $CandidateFileAfterTests
+            ) -Description 'Post-test publication resume preflight'
+        }
+        else {
+            Invoke-NativeChecked -Executable $Python -Arguments @($PolicyScript, 'prepare', '--root', $RepositoryRoot, '--output', $CandidateFileAfterTests) -Description 'Post-test publication preflight'
+        }
         $Before = Get-Content -Raw -LiteralPath $CandidateFile
         $After = Get-Content -Raw -LiteralPath $CandidateFileAfterTests
         if ($Before -cne $After) {
@@ -360,20 +392,25 @@ try {
     }
 
     $Manifest = Get-Content -Raw -LiteralPath $CandidateFile | ConvertFrom-Json
-    $Candidates = @($Manifest.files | ForEach-Object { [string]$_.path })
-    foreach ($Path in $Candidates) {
-        # Intentionally stage one policy-approved path at a time.  Do not
-        # replace this with a blanket add command.
-        Invoke-NativeChecked -Executable 'git' -Arguments @('add', '--', [string]$Path) -Description "Staging $Path"
+    if (-not $Resuming) {
+        $Candidates = @($Manifest.files | ForEach-Object { [string]$_.path })
+        foreach ($Path in $Candidates) {
+            # Intentionally stage one policy-approved path at a time.  Do not
+            # replace this with a blanket add command.
+            Invoke-NativeChecked -Executable 'git' -Arguments @('add', '--', [string]$Path) -Description "Staging $Path"
+        }
+        Invoke-NativeChecked -Executable $Python -Arguments @($PolicyScript, 'verify-staged', '--root', $RepositoryRoot, '--expected', $CandidateFile) -Description 'Exact staged snapshot verification'
+
+        Write-Host 'Approved staged files:'
+        Invoke-NativeChecked -Executable 'git' -Arguments @('diff', '--cached', '--name-status', '--') -Description 'Staged file listing'
+        Invoke-NativeChecked -Executable 'git' -Arguments @('diff', '--cached', '--check', '--') -Description 'Staged whitespace/error check'
+
+        $CommitMessage = "chore: publish ALFRED Trader $Phase ($Version)"
+        Invoke-NativeChecked -Executable 'git' -Arguments @('commit', '-m', $CommitMessage) -Description 'Release commit'
     }
-    Invoke-NativeChecked -Executable $Python -Arguments @($PolicyScript, 'verify-staged', '--root', $RepositoryRoot, '--expected', $CandidateFile) -Description 'Exact staged snapshot verification'
-
-    Write-Host 'Approved staged files:'
-    Invoke-NativeChecked -Executable 'git' -Arguments @('diff', '--cached', '--name-status', '--') -Description 'Staged file listing'
-    Invoke-NativeChecked -Executable 'git' -Arguments @('diff', '--cached', '--check', '--') -Description 'Staged whitespace/error check'
-
-    $CommitMessage = "chore: publish ALFRED Trader $Phase ($Version)"
-    Invoke-NativeChecked -Executable 'git' -Arguments @('commit', '-m', $CommitMessage) -Description 'Release commit'
+    else {
+        Write-Host 'Resuming verified local publication commit; no duplicate commit will be created.'
+    }
     $CommitHash = (& git rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0) {
         Stop-Publication 'Unable to resolve the release commit hash.'

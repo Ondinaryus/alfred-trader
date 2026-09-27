@@ -465,6 +465,70 @@ def build_worktree_manifest(root: Path, paths: Iterable[str]) -> dict[str, objec
     return {"schema_version": 1, "files": files}
 
 
+def build_commit_manifest(root: Path, commit: str) -> dict[str, object]:
+    """Fingerprint an already-created release commit for safe publication resume."""
+
+    paths = assert_paths_publishable(
+        _git_paths(
+            root, "diff-tree", "--root", "--no-commit-id", "--name-only",
+            "-r", "-z", commit, "--",
+        )
+    )
+    files: list[dict[str, object]] = []
+    for path in paths:
+        content = _read_commit_content(root, commit, path)
+        files.append({
+            "path": path,
+            "worktree_sha256": None if content is None else _content_sha256(content),
+            "worktree_size": None if content is None else len(content),
+            "git_blob_oid": _resolved_blob_oid(root, f"{commit}:{path}"),
+        })
+    return {"schema_version": 1, "files": files}
+
+
+def validate_resume_commit(
+    root: Path,
+    remote_commit: str,
+    *,
+    phase: str,
+    version: str,
+) -> str:
+    """Accept only one clean, directly-descended, intended release commit."""
+    status = _run_git(root, "status", "--porcelain=v1", "--untracked-files=normal")
+    if status.strip():
+        raise PolicyError("Cannot resume publication with a dirty worktree.")
+    head = _run_git(root, "rev-parse", "HEAD").decode("ascii").strip()
+    completed = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", remote_commit, head],
+        cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise PolicyError("Local release commit is not descended from origin/main.")
+    commits = _run_git(root, "rev-list", f"{remote_commit}..{head}").decode("ascii").splitlines()
+    expected = f"chore: publish ALFRED Trader {phase} ({version})"
+    release_commits: list[str] = []
+    for commit in commits:
+        subject = _run_git(root, "log", "-1", "--format=%s", commit).decode("utf-8").strip()
+        if subject == expected:
+            release_commits.append(commit)
+            continue
+        support_paths = assert_paths_publishable(
+            _git_paths(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit, "--")
+        )
+        if subject != "fix: make controlled publisher resumable" or not support_paths or not set(support_paths) <= {
+            "scripts/publish_phase.ps1", "scripts/publication_policy.py", "tests/test_publication_policy.py",
+        }:
+            raise PolicyError("Unexpected local commit prevents safe publication resume.")
+    if len(release_commits) != 1:
+        raise PolicyError("Resume requires exactly one intended local publication commit.")
+    release = release_commits[0]
+    parent = _run_git(root, "rev-parse", f"{release}^").decode("ascii").strip()
+    if parent != remote_commit:
+        raise PolicyError("The intended publication commit parent is not origin/main.")
+    return release
+
+
 def _manifest_paths(manifest: object) -> tuple[str, ...]:
     if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
         raise PolicyError("Unsupported or malformed publication manifest.")
@@ -689,6 +753,17 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--root", required=True)
     prepare_parser.add_argument("--output", required=True)
 
+    resume_parser = subparsers.add_parser("prepare-commit")
+    resume_parser.add_argument("--root", required=True)
+    resume_parser.add_argument("--output", required=True)
+    resume_parser.add_argument("--commit", default="HEAD")
+
+    validate_parser = subparsers.add_parser("validate-resume")
+    validate_parser.add_argument("--root", required=True)
+    validate_parser.add_argument("--remote", required=True)
+    validate_parser.add_argument("--phase", required=True)
+    validate_parser.add_argument("--version", required=True)
+
     staged_parser = subparsers.add_parser("verify-staged")
     staged_parser.add_argument("--root", required=True)
     staged_parser.add_argument("--expected", required=True)
@@ -721,6 +796,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.command == "prepare":
             paths = prepare(root, Path(arguments.output))
             print(f"Publication preflight approved {len(paths)} changed path(s).")
+        elif arguments.command == "prepare-commit":
+            manifest = build_commit_manifest(root, arguments.commit)
+            Path(arguments.output).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            print(f"Publication resume snapshot approved {len(manifest['files'])} committed path(s).")
+        elif arguments.command == "validate-resume":
+            commit = validate_resume_commit(
+                root, arguments.remote, phase=arguments.phase, version=arguments.version
+            )
+            print(f"Publication resume commit approved: {commit}")
         elif arguments.command == "verify-staged":
             paths = verify_staged(root, Path(arguments.expected))
             print(f"Staged snapshot approved {len(paths)} path(s).")

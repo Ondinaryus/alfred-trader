@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -9,6 +10,7 @@ from scripts.publication_policy import (
     assert_index_matches_manifest,
     assert_paths_publishable,
     build_worktree_manifest,
+    validate_resume_commit,
     publication_denial_reason,
     scan_git_history,
     scan_worktree_paths,
@@ -119,6 +121,78 @@ def test_publisher_never_uses_blanket_git_add() -> None:
 def test_publisher_pushes_main_and_tag_atomically() -> None:
     script = (ROOT / "scripts" / "publish_phase.ps1").read_text(encoding="utf-8")
     assert "@('push', '--atomic', 'origin', 'main'" in script
+
+
+def test_publisher_resume_path_is_explicit_and_does_not_recommit() -> None:
+    script = (ROOT / "scripts" / "publish_phase.ps1").read_text(encoding="utf-8")
+    assert "[switch] $Resume" in script
+    assert "validate-resume" in script
+    assert "prepare-commit" in script
+    assert "Resuming verified local publication commit; no duplicate commit will be created." in script
+
+
+def _git(repository: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=repository, check=True,
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ).stdout.strip()
+
+
+def _resume_repository(tmp_path: Path) -> tuple[Path, str, str]:
+    repository = tmp_path / "resume-repo"
+    repository.mkdir()
+    _git(repository, "init", "-q")
+    _git(repository, "checkout", "-q", "-b", "main")
+    _git(repository, "config", "user.email", "test@example.invalid")
+    _git(repository, "config", "user.name", "Test Publisher")
+    (repository / "README.md").write_text("base\n", encoding="utf-8")
+    _git(repository, "add", "README.md")
+    _git(repository, "commit", "-m", "base")
+    base = _git(repository, "rev-parse", "HEAD")
+    (repository / "README.md").write_text("release\n", encoding="utf-8")
+    _git(repository, "commit", "-am", "chore: publish ALFRED Trader Phase 8 - Unified Intelligence and Regime Brain (v0.8.0)")
+    return repository, base, _git(repository, "rev-parse", "HEAD")
+
+
+def test_resume_accepts_one_clean_commit_after_timeout(tmp_path: Path) -> None:
+    repository, base, head = _resume_repository(tmp_path)
+    assert validate_resume_commit(
+        repository, base,
+        phase="Phase 8 - Unified Intelligence and Regime Brain",
+        version="v0.8.0",
+    ) == head
+    assert _git(repository, "rev-list", "--count", f"{base}..HEAD") == "1"
+
+
+def test_resume_rejects_dirty_worktree(tmp_path: Path) -> None:
+    repository, base, _ = _resume_repository(tmp_path)
+    (repository / "dirty.txt").write_text("unexpected\n", encoding="utf-8")
+    with pytest.raises(PolicyError, match="dirty worktree"):
+        validate_resume_commit(
+            repository, base,
+            phase="Phase 8 - Unified Intelligence and Regime Brain",
+            version="v0.8.0",
+        )
+
+
+def test_resume_rejects_divergent_remote_or_unexpected_commit(tmp_path: Path) -> None:
+    repository, base, _ = _resume_repository(tmp_path)
+    _git(repository, "checkout", "-q", "-b", "other", base)
+    _git(repository, "commit", "--allow-empty", "-m", "unexpected remote")
+    divergent = _git(repository, "rev-parse", "HEAD")
+    _git(repository, "checkout", "-q", "main")
+    with pytest.raises(PolicyError, match="not descended|exactly one|intended"):
+        validate_resume_commit(
+            repository, divergent,
+            phase="Phase 8 - Unified Intelligence and Regime Brain",
+            version="v0.8.0",
+        )
+
+
+def test_publisher_keeps_duplicate_tag_guard_for_resume() -> None:
+    script = (ROOT / "scripts" / "publish_phase.ps1").read_text(encoding="utf-8")
+    assert 'Local tag $Version already exists' in script
+    assert 'Remote tag $Version already exists' in script
 
 
 def test_publisher_has_secure_credential_manager_fallback() -> None:
