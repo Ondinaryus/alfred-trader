@@ -314,11 +314,18 @@ See [PHASE_5_NEWS_EVENT_MACRO.md](PHASE_5_NEWS_EVENT_MACRO.md).
   autonomous action
 
 ## Phase 6 — On-chain / social / narrative
-- on-chain adapters
-- social velocity
-- spam/bot indicators
-- narrative clustering
-- historical analogy engine
+Status: **research-only evidence layer implemented; no trading or model use**.
+See [PHASE_6_ONCHAIN_NARRATIVE.md](PHASE_6_ONCHAIN_NARRATIVE.md).
+
+- public Bitcoin activity/fee, DefiLlama TVL, and Hacker News narrative proxy
+  adapters
+- versioned OnChainRecord/NarrativeRecord contracts, raw evidence,
+  provenance, fingerprints, deduplication, and independent source health
+- point-in-time snapshots, mention velocity/source-diversity features, and
+  leakage-safe descriptive reaction studies
+- Streamlit on-chain health, narrative trends, evidence, and provenance view
+- no wallet ownership inference, sentiment trading signal, model training,
+  promotion, or autonomous action
 
 ## Phase 7 — Meme / new-token discovery
 - new DEX pools/pairs

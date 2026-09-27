@@ -8,6 +8,14 @@ Current repository release: `v0.5.1`
 
 Next planned release: not scheduled
 
+## [Unreleased] — Phase 6 implementation
+
+- Added research-only on-chain and narrative contracts, public Bitcoin activity
+  and fee adapters, DefiLlama TVL observations, Hacker News activity proxies,
+  append-only evidence storage, snapshots, features, and event studies.
+- Added the read-only On-chain & Narrative Streamlit workspace. No wallet
+  ownership, trading signal, model training, or autonomous promotion is added.
+
 ## [v0.5.1] - 2026-09-27
 
 ### Phase 5.1 - News Macro Source Reliability Hotfix

@@ -70,6 +70,8 @@ from alfred_trader.features import build_market_snapshot
 from alfred_trader.historical import HistoricalDataError, HistoricalDataService
 from alfred_trader.market import BinancePublicMarketData, MarketDataError
 from alfred_trader.news import NewsMacroStore, build_snapshot
+from alfred_trader.phase6 import Phase6Store, build_narrative_features
+from alfred_trader.phase6.snapshots import build_snapshot as build_phase6_snapshot
 from alfred_trader.ml.artifacts import (
     ArtifactStore,
     InferenceAuditLog,
@@ -708,6 +710,44 @@ def _render_news_macro_page() -> None:
         "Raw payloads, provenance URLs, fingerprints, and received-time availability "
         "are preserved in the separate news/macro store. Missing data is not zero-filled."
     )
+
+
+def _render_phase6_page() -> None:
+    st.title("ALFRED Trader — On-chain & Narrative Intelligence")
+    st.warning("RESEARCH ONLY — no on-chain or narrative record is connected to trading decisions.")
+    store = Phase6Store(os.environ.get("ALFRED_PHASE6_DB", "data/phase6_intelligence.sqlite3"))
+    snapshot = build_phase6_snapshot(store, datetime.now(timezone.utc))
+    st.caption(f"Point-in-time snapshot as of {snapshot.as_of.isoformat()} · {snapshot.schema_version}")
+    left, right = st.columns(2)
+    with left:
+        st.subheader("On-chain observations")
+        st.dataframe([
+            {"Observed": x.observed_at, "Source": x.source, "Chain": x.chain,
+             "Metric": x.metric, "Value": x.value, "Unit": x.unit,
+             "Provenance": x.provenance_url, "Availability": x.availability.value}
+            for x in snapshot.on_chain[-200:]
+        ], width="stretch", hide_index=True)
+    with right:
+        st.subheader("Narrative trends")
+        st.dataframe([
+            {"Observed": x.observed_at, "Source": x.source, "Topic": x.topic,
+             "Title": x.title, "Engagement": x.engagement, "Provenance": x.provenance_url}
+            for x in snapshot.narratives[-200:]
+        ], width="stretch", hide_index=True)
+    st.subheader("Research features")
+    st.dataframe([
+        {"Topic": x.topic, "Mentions": x.mentions, "Velocity": x.mention_velocity,
+         "Source diversity": x.source_diversity, "Engagement": x.engagement_total,
+         "Acceleration": x.acceleration}
+        for x in build_narrative_features(snapshot.narratives, as_of=snapshot.as_of)
+    ], width="stretch", hide_index=True)
+    st.subheader("Source health")
+    st.dataframe([
+        {"Source": x.source, "Status": x.status.value, "Records": x.records_seen,
+         "Coverage start": x.coverage_start, "Coverage end": x.coverage_end, "Error": x.error}
+        for x in snapshot.health
+    ], width="stretch", hide_index=True)
+    st.info("Missing data remains unavailable; whale observations are not ownership claims or directional signals.")
 
 
 def _render_evolution_lab() -> None:
@@ -1480,6 +1520,7 @@ def main() -> None:
                 "Historical Backtest",
                 "Derivatives",
                 "News & Macro",
+                "On-chain & Narrative",
                 "Evolution Lab",
             ),
         )
@@ -1491,6 +1532,9 @@ def main() -> None:
         return
     if workspace == "News & Macro":
         _render_news_macro_page()
+        return
+    if workspace == "On-chain & Narrative":
+        _render_phase6_page()
         return
     if workspace == "Evolution Lab":
         _render_evolution_lab()
