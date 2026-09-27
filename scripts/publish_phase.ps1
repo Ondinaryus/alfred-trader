@@ -273,6 +273,7 @@ if ($LASTEXITCODE -ne 0) {
     Stop-Publication 'Unable to resolve local or verified origin/main commit.'
 }
 $Resuming = $false
+$ReleaseCommit = $null
 if ($HeadCommit -ne $RemoteMainCommit -and $Resume) {
     $Resuming = $true
 }
@@ -317,9 +318,14 @@ try {
             $PolicyScript, 'validate-resume', '--root', $RepositoryRoot,
             '--remote', $RemoteMainCommit, '--phase', $Phase, '--version', $Version
         ) -Description 'Resume commit ancestry and identity validation'
+        $ExpectedReleaseMessage = "chore: publish ALFRED Trader $Phase ($Version)"
+        $ReleaseCommit = (& git log --format=%H --fixed-strings --grep=$ExpectedReleaseMessage HEAD | Select-Object -First 1).Trim()
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($ReleaseCommit)) {
+            Stop-Publication 'Unable to resolve the verified Phase release commit for resume.'
+        }
         Invoke-NativeChecked -Executable $Python -Arguments @(
             $PolicyScript, 'prepare-commit', '--root', $RepositoryRoot,
-            '--commit', 'HEAD', '--output', $CandidateFile
+            '--commit', $ReleaseCommit, '--output', $CandidateFile
         ) -Description 'Allowlist, denylist, secret, and integrity resume preflight'
     }
     else {
@@ -375,7 +381,7 @@ try {
         if ($Resuming) {
             Invoke-NativeChecked -Executable $Python -Arguments @(
                 $PolicyScript, 'prepare-commit', '--root', $RepositoryRoot,
-                '--commit', 'HEAD', '--output', $CandidateFileAfterTests
+                '--commit', $ReleaseCommit, '--output', $CandidateFileAfterTests
             ) -Description 'Post-test publication resume preflight'
         }
         else {
@@ -417,7 +423,7 @@ try {
     }
     Invoke-NativeChecked -Executable $Python -Arguments @(
         $PolicyScript, 'verify-commit', '--root', $RepositoryRoot,
-        '--expected', $CandidateFile, '--commit', 'HEAD'
+        '--expected', $CandidateFile, '--commit', $(if ($Resuming) { $ReleaseCommit } else { 'HEAD' })
     ) -Description 'Exact committed snapshot verification'
     $PostCommitStatus = & git status --porcelain=v1 --untracked-files=normal
     if ($LASTEXITCODE -ne 0 -or $PostCommitStatus) {
@@ -425,7 +431,8 @@ try {
     }
 
     $TagMessage = "ALFRED Trader $Phase"
-    Invoke-NativeChecked -Executable 'git' -Arguments @('tag', '-a', $Version, '-m', $TagMessage) -Description 'Annotated release tag'
+    $TagTarget = if ($Resuming) { $ReleaseCommit } else { 'HEAD' }
+    Invoke-NativeChecked -Executable 'git' -Arguments @('tag', '-a', $Version, '-m', $TagMessage, $TagTarget) -Description 'Annotated release tag'
     $TagObjectHash = (& git rev-parse $Version).Trim()
     $TagCommitHash = (& git rev-list -n 1 $Version).Trim()
     if ($LASTEXITCODE -ne 0) {
