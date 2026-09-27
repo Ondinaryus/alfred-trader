@@ -299,12 +299,19 @@ after the archive has accumulated and both frozen gates have passed. Phase 5
 must not begin automatically.
 
 ## Phase 5 — News / event intelligence
-- official announcements
-- event provider adapters
-- LLM event extraction
-- source reliability
-- deduplication
-- macro calendar risk
+
+Status: **research-only evidence layer implemented; no trading or model use**.
+See [PHASE_5_NEWS_EVENT_MACRO.md](PHASE_5_NEWS_EVENT_MACRO.md).
+
+- official announcement, SEC, Federal Reserve, BLS, Treasury, and public
+  market-data adapters
+- versioned EventRecord/MacroRecord contracts with provenance and receipt time
+- append-only raw payloads, fingerprints, deduplication, source health, and
+  explicit unavailable/stale/source-limited states
+- leakage-safe point-in-time snapshots and descriptive event-study tooling
+- Streamlit provenance, recent-event, macro-state, and coverage views
+- no LLM extraction, Entry/Exit/Risk connection, retraining, promotion, or
+  autonomous action
 
 ## Phase 6 — On-chain / social / narrative
 - on-chain adapters

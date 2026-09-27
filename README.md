@@ -1,4 +1,4 @@
-# ALFRED Trader — Phase 4D Always-On Derivatives Operations
+# ALFRED Trader — Phase 5 News, Event & Macro Intelligence
 
 ALFRED Trader is an understandable, risk-first crypto research application. It
 retains the transparent `LONG` / `SHORT` / `WAIT` rules as frozen Baseline A and
@@ -74,6 +74,9 @@ The sidebar has four workspaces:
   component references/challengers, gate decisions, rejected research, and
   drift records. It is a controlled research view: it does not promote a model,
   run an autonomous loop, or place an order.
+- **News & Macro** shows point-in-time public announcements, macro records,
+  provenance, fingerprints, and source health. It is research-only and cannot
+  affect Entry, Exit, Risk, or trading.
 
 ## Download historical data and run a backtest
 

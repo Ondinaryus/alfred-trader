@@ -2,8 +2,9 @@
 
 Implementation status: Phases 0–3, the controlled Evolution Foundation, the
 Phase 4A perpetual-realism foundation, the Phase 4B derivatives-intelligence
-data foundation, and the Phase 4C durable archive operations foundation are
-present. Baseline A is frozen; the first
+data foundation, the Phase 4C durable archive operations foundation, and the
+Phase 5 research-only News/Event/Macro evidence layer are present. Baseline A
+is frozen; the first
 supervised Entry/Exit challenger bundle is research-only and was not promoted
 because every untouched BTC/ETH/SOL comparison lost money. This outcome does not
 change the binding adaptive-position architecture below. Phase 4A does not

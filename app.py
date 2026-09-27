@@ -69,6 +69,7 @@ from alfred_trader.evolution.planner import rank_current_priorities
 from alfred_trader.features import build_market_snapshot
 from alfred_trader.historical import HistoricalDataError, HistoricalDataService
 from alfred_trader.market import BinancePublicMarketData, MarketDataError
+from alfred_trader.news import NewsMacroStore, build_snapshot
 from alfred_trader.ml.artifacts import (
     ArtifactStore,
     InferenceAuditLog,
@@ -640,6 +641,73 @@ def _render_derivatives_page() -> None:
             "point-in-time feature builders. No API keys, authenticated endpoints, "
             "orders, or model retraining are used here."
         )
+
+
+def _render_news_macro_page() -> None:
+    """Render the isolated, point-in-time Phase 5 evidence workspace."""
+
+    st.title("ALFRED Trader — News, Events & Macro Intelligence")
+    st.warning(
+        "RESEARCH ONLY — this evidence is not connected to Entry, Exit, Risk, or trading."
+    )
+    store = NewsMacroStore(
+        os.environ.get("ALFRED_NEWS_MACRO_DB", "data/news_macro.sqlite3")
+    )
+    snapshot = build_snapshot(store, datetime.now(timezone.utc))
+    st.caption(
+        f"Point-in-time snapshot as of {snapshot.as_of.isoformat()} · {snapshot.schema_version}"
+    )
+    events = [
+        {
+            "Published": item.published_at,
+            "Source": item.source,
+            "Category": item.category.value,
+            "Importance": item.importance.value,
+            "Title": item.title,
+            "Symbols": ", ".join(item.symbols),
+            "Provenance": item.provenance_url,
+        }
+        for item in snapshot.events[-100:]
+    ]
+    macro = [
+        {
+            "Effective": item.effective_at or item.scheduled_at,
+            "Category": item.category.value,
+            "Value": item.value,
+            "Unit": item.unit,
+            "Source": item.source,
+            "Availability": item.availability.value,
+        }
+        for item in snapshot.macro[-100:]
+    ]
+    left, right = st.columns(2)
+    with left:
+        st.subheader("Recent events")
+        st.dataframe(events, width="stretch", hide_index=True)
+    with right:
+        st.subheader("Macro state / calendar")
+        st.dataframe(macro, width="stretch", hide_index=True)
+    st.subheader("Source health and coverage")
+    st.dataframe(
+        [
+            {
+                "Source": health.source,
+                "Reliability": health.reliability.value,
+                "Status": health.status.value,
+                "Records": health.records_seen,
+                "Coverage start": health.coverage_start,
+                "Coverage end": health.coverage_end,
+                "Error": health.error,
+            }
+            for health in snapshot.source_health
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+    st.info(
+        "Raw payloads, provenance URLs, fingerprints, and received-time availability "
+        "are preserved in the separate news/macro store. Missing data is not zero-filled."
+    )
 
 
 def _render_evolution_lab() -> None:
@@ -1411,6 +1479,7 @@ def main() -> None:
                 "Market & Paper",
                 "Historical Backtest",
                 "Derivatives",
+                "News & Macro",
                 "Evolution Lab",
             ),
         )
@@ -1419,6 +1488,9 @@ def main() -> None:
         return
     if workspace == "Derivatives":
         _render_derivatives_page()
+        return
+    if workspace == "News & Macro":
+        _render_news_macro_page()
         return
     if workspace == "Evolution Lab":
         _render_evolution_lab()

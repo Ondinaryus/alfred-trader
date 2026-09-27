@@ -8,6 +8,14 @@ Current repository release: `v0.4d.1`
 
 Next planned release: not scheduled
 
+## [Unreleased] — Phase 5 implementation
+
+- Added research-only News/Event/Macro contracts, public source adapters,
+  append-only fingerprinted storage, source health, point-in-time snapshots,
+  and leakage-safe event-study tooling.
+- Added a read-only News & Macro Streamlit workspace. No event or macro record
+  is connected to Entry, Exit, Risk, trading, retraining, or promotion.
+
 ## [v0.4d.1] - 2026-09-27
 
 ### Phase 4D.1 - Collector Runtime Stability Hotfix
