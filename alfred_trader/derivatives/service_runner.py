@@ -267,7 +267,14 @@ def probe_process_identity(pid: int) -> ProcessIdentity:
             os.kill(pid, 0)
         except (OSError, ProcessLookupError):
             return ProcessIdentity(pid, False)
-        return ProcessIdentity(pid, True, None)
+        try:
+            created = datetime.fromtimestamp(
+                Path(f"/proc/{pid}").stat().st_mtime,
+                tz=timezone.utc,
+            )
+            return ProcessIdentity(pid, True, created)
+        except OSError:
+            return ProcessIdentity(pid, True, None)
     handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
     if not handle:
         return ProcessIdentity(pid, False)
