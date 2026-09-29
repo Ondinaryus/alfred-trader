@@ -270,8 +270,16 @@ def _event_payload(event: RawArchiveEvent) -> dict[str, object]:
 
 
 def raw_events_fingerprint(events: Iterable[RawArchiveEvent]) -> str:
-    payload = [_event_payload(event) for event in events]
-    return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
+    digest = hashlib.sha256()
+    digest.update(b"[")
+    first = True
+    for event in events:
+        if not first:
+            digest.update(b",")
+        digest.update(_canonical_json(_event_payload(event)).encode("utf-8"))
+        first = False
+    digest.update(b"]")
+    return digest.hexdigest()
 
 
 def _source_message(event: RawArchiveEvent) -> Mapping[str, object]:
@@ -932,7 +940,7 @@ class ParquetRawArchive:
         except ImportError as exc:  # pragma: no cover
             raise RuntimeError("pyarrow is required to replay raw archives.") from exc
         events: list[RawArchiveEvent] = []
-        for row in pq.read_table(path).to_pylist():
+        for row in (row for batch in pq.ParquetFile(path).iter_batches(batch_size=50000) for row in batch.to_pylist()):
             events.append(
                 RawArchiveEvent(
                     source=str(row["source"]),
@@ -1554,9 +1562,21 @@ class ParquetRawArchive:
                 issues.append(RawPartitionAudit(issue, relative, None, None, None, quarantined))
                 continue
             try:
-                events = self.replay(manifest)
-                observed = raw_events_fingerprint(events)
-                if observed != manifest.fingerprint:
+                import pyarrow.parquet as pq
+                digest = hashlib.sha256()
+                digest.update(b"[")
+                first = True
+                row_count = 0
+                for batch in pq.ParquetFile(path).iter_batches(batch_size=50000):
+                    for row in batch.to_pylist():
+                        if not first:
+                            digest.update(b",")
+                        digest.update(_canonical_json(row).encode("utf-8"))
+                        first = False
+                        row_count += 1
+                digest.update(b"]")
+                observed = digest.hexdigest()
+                if row_count != manifest.row_count or observed != manifest.fingerprint:
                     raise DatasetConflictError("Fingerprint mismatch.")
                 if include_valid:
                     issues.append(RawPartitionAudit(
