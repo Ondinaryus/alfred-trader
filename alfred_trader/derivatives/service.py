@@ -856,25 +856,28 @@ class ContinuousDerivativesArchiveService:
                     aggregate_now - BINANCE_AGGREGATE_TRADE_REST_RETENTION
                     + timedelta(seconds=1),
                 )
-                known_sequences = self._known_aggregate_sequences(
-                    symbol, start=start, end=aggregate_now
-                )
-                # Manifest/index inspection can itself take long enough to
-                # cross the venue's strict retention boundary.  Re-sample and
-                # re-clip immediately before the HTTP request, leaving a
-                # one-second honest safety margin rather than requesting a
-                # range the public endpoint must reject.
+                # Manifest/index inspection and REST recovery are bounded so
+                # a stale checkpoint cannot materialize up to 48 hours of
+                # aggregate trades in one Python process. Normal near-real-time
+                # polling keeps its existing range; larger backlogs advance in
+                # one-lookback chunks across successive cycles.
                 aggregate_now = _utc(self.clock())
                 start = max(
                     start,
                     aggregate_now - BINANCE_AGGREGATE_TRADE_REST_RETENTION
                     + timedelta(seconds=1),
                 )
+                request_end = aggregate_now
+                if aggregate_now - start > self.config.rest_lookback + timedelta(minutes=5):
+                    request_end = min(
+                        aggregate_now,
+                        start + self.config.rest_lookback,
+                    )
                 known_sequences = self._known_aggregate_sequences(
-                    symbol, start=start, end=aggregate_now
+                    symbol, start=start, end=request_end
                 )
                 manifest = archive_aggregate_trades(
-                    self.raw_archive, symbol=symbol, start=start, end=aggregate_now,
+                    self.raw_archive, symbol=symbol, start=start, end=request_end,
                     dataset_version=PHASE4C_RAW_ARCHIVE_DATASET_VERSION,
                     excluded_sequences=known_sequences,
                 )
@@ -893,12 +896,12 @@ class ContinuousDerivativesArchiveService:
                     if events[-1].sequence is not None:
                         last_agg[symbol] = events[-1].sequence
                     last_events[key] = events[-1].event_time.isoformat()
-                last_success[key] = aggregate_now.isoformat()
+                last_success[key] = request_end.isoformat()
                 self._resolve_backfilled_gaps(
-                    symbol, RawStream.AGGREGATE_TRADE.value, start, aggregate_now,
+                    symbol, RawStream.AGGREGATE_TRADE.value, start, request_end,
                     complete=(
                         manifest.requested_start == start
-                        and manifest.requested_end == aggregate_now
+                        and manifest.requested_end == request_end
                     ),
                 )
                 self._expire_retention_limited_gaps(
