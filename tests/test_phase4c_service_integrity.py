@@ -1164,6 +1164,7 @@ def test_aggregate_rest_range_uses_fresh_retention_clock_sample(
             T0 + timedelta(seconds=20),
             T0 + timedelta(seconds=30),
             T0 + timedelta(seconds=40),
+            T0 + timedelta(seconds=50),
         )
     )
     captured = {}

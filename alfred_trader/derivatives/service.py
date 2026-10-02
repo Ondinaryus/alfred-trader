@@ -876,6 +876,22 @@ class ContinuousDerivativesArchiveService:
                 known_sequences = self._known_aggregate_sequences(
                     symbol, start=start, end=request_end
                 )
+                # Index inspection may take long enough for a request sitting
+                # on Binance's strict 48-hour boundary to age out. Re-sample
+                # immediately before the REST fetch and clip away only history
+                # that is no longer publicly recoverable.
+                request_now = _utc(self.clock())
+                fresh_floor = (
+                    request_now
+                    - BINANCE_AGGREGATE_TRADE_REST_RETENTION
+                    + timedelta(seconds=1)
+                )
+                if start < fresh_floor:
+                    start = fresh_floor
+                    known_sequences = self._known_aggregate_sequences(
+                        symbol, start=start, end=request_end
+                    )
+                aggregate_now = request_now
                 manifest = archive_aggregate_trades(
                     self.raw_archive, symbol=symbol, start=start, end=request_end,
                     dataset_version=PHASE4C_RAW_ARCHIVE_DATASET_VERSION,

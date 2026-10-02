@@ -285,8 +285,12 @@ class BoundedPublicStreamCollector:
         )
 
     def stop(self) -> None:
+        # Cooperative stop only.  Closing a TLS WebSocket from a different
+        # thread while recv() and library background workers are still using
+        # it can race with OS file-descriptor reuse.  The bounded recv timeout
+        # wakes the collector promptly; its owning start() thread then closes
+        # the connection from its own finally block.
         self._stop_event.set()
-        self._close_connection()
 
     shutdown = stop
 
@@ -317,7 +321,15 @@ def default_websocket_connection_factory(url: str) -> StreamConnection:
         raise ValueError("Only the public Binance futures market-stream host is allowed.")
     from websockets.sync.client import connect
 
-    return connect(url, open_timeout=10, close_timeout=5)
+    return connect(
+        url,
+        open_timeout=10,
+        close_timeout=5,
+        # ALFRED already owns bounded session lifecycle and reconnects.
+        # Avoid websockets' extra keepalive writer thread so no background
+        # TLS write can outlive a closed/reused file descriptor.
+        ping_interval=None,
+    )
 
 
 __all__ = [
