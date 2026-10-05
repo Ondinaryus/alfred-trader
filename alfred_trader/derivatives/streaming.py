@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import socket
 import threading
 import time
 from dataclasses import dataclass
@@ -312,6 +313,73 @@ class BoundedPublicStreamCollector:
         return value.replace(microsecond=(value.microsecond // 1_000) * 1_000)
 
 
+
+class _FDQuiescingWebSocketConnection:
+    """Prevent a closed WebSocket FD from being reused while TLS still writes.
+
+    websockets.sync owns a background recv_events thread.  A bounded ALFRED
+    session must not release the OS descriptor while that thread can still
+    execute SSL/TLS send_data().  Shutdown interrupts network I/O without
+    releasing the descriptor; only after the receiver has terminated may the
+    descriptor be closed and become eligible for OS reuse.
+    """
+
+    def __init__(
+        self,
+        connection,
+        *,
+        close_timeout_seconds: float = 10.0,
+    ) -> None:
+        self._connection = connection
+        self._close_timeout_seconds = close_timeout_seconds
+
+    def recv(self, timeout: float | None = None) -> str | bytes:
+        return self._connection.recv(timeout=timeout)
+
+    def close(self) -> None:
+        connection = self._connection
+        sock = connection.socket
+        recv_thread = connection.recv_events_thread
+
+        # shutdown() interrupts recv()/TLS I/O but, unlike close(), keeps the
+        # descriptor allocated.  Therefore a late TLS syscall cannot target a
+        # newly opened SQLite/Parquet file with the same integer descriptor.
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+        # recv_events can also pause when the assembler queue is full. Closing
+        # the assembler releases that path before waiting for the worker.
+        try:
+            with connection.protocol_mutex:
+                connection.recv_messages.close()
+        except Exception:
+            # Receiver shutdown remains authoritative.  Never close the OS
+            # descriptor early merely because assembler cleanup was redundant.
+            pass
+
+        if recv_thread is not threading.current_thread():
+            recv_thread.join(self._close_timeout_seconds)
+
+            if recv_thread.is_alive():
+                # Safety beats descriptor cleanup: a shutdown socket whose FD
+                # remains allocated cannot corrupt an unrelated file.  The
+                # receiver retains responsibility for its normal final close.
+                raise TimeoutError(
+                    "WebSocket recv_events thread did not quiesce before "
+                    "the FD-safe close deadline."
+                )
+
+        # recv_events normally closes the socket in its finally block. This
+        # second close is intentionally idempotent and occurs only after join.
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+
 def default_websocket_connection_factory(url: str) -> StreamConnection:
     """Open a public Binance market stream; no headers, keys, or auth exist."""
 
@@ -321,14 +389,16 @@ def default_websocket_connection_factory(url: str) -> StreamConnection:
         raise ValueError("Only the public Binance futures market-stream host is allowed.")
     from websockets.sync.client import connect
 
-    return connect(
+    connection = connect(
         url,
         open_timeout=10,
         close_timeout=5,
-        # ALFRED already owns bounded session lifecycle and reconnects.
-        # Avoid websockets' extra keepalive writer thread so no background
-        # TLS write can outlive a closed/reused file descriptor.
+        # ALFRED owns bounded lifecycle and reconnect policy.
         ping_interval=None,
+    )
+    return _FDQuiescingWebSocketConnection(
+        connection,
+        close_timeout_seconds=10,
     )
 
 

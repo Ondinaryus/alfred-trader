@@ -5,5 +5,5 @@ xgboost>=3.0,<4
 scikit-learn>=1.6,<2
 joblib>=1.4,<2
 pyarrow>=18.0,<24
-websockets>=15.0,<17
+websockets==16.1.1
 pytest>=8.0
