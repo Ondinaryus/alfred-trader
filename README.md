@@ -21,6 +21,11 @@ readiness gates without training or promotion.
 
 It does **not** place real orders and has no authenticated trading connector.
 
+[Immutable legacy evidence policy](docs/IMMUTABLE_LEGACY_EVIDENCE.md) records the
+founder-approved classification of two exact historical service-template pins.
+It permits no deployment, execution, prototype publication, credential exemption
+or runtime activation. This local review does not update main or remote refs.
+
 ## Setup
 
 Python 3.11 or newer is required.

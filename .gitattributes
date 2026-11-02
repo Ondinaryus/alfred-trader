@@ -30,3 +30,7 @@
 # Frozen/generated research artifacts are byte-addressed evidence. Preserve
 # their exact local bytes even when their container format is JSON.
 /artifacts/** binary
+
+# Exact immutable legacy source evidence only; not a deploy/ wildcard allowance.
+/deploy/systemd/alfred-derivatives.service -text -eol -filter -ident -working-tree-encoding
+/deploy/systemd/alfred-shadow.service -text -eol -filter -ident -working-tree-encoding

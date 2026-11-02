@@ -320,9 +320,20 @@ def test_committed_tree_must_match_approved_manifest(
         cwd=repository,
         check=True,
     )
+    # A complete publication snapshot now preserves the two immutable legacy
+    # templates; this small fixture still does not exercise model artifacts.
+    legacy_paths = (
+        "deploy/systemd/alfred-derivatives.service",
+        "deploy/systemd/alfred-shadow.service",
+    )
+    for path in legacy_paths:
+        destination = repository / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes((ROOT / path).read_bytes())
+    (repository / ".gitattributes").write_bytes((ROOT / ".gitattributes").read_bytes())
     target.write_text("approved\n", encoding="utf-8")
-    manifest = build_worktree_manifest(repository, ("docs/example.md",))
-    subprocess.run(["git", "add", "docs/example.md"], cwd=repository, check=True)
+    manifest = build_worktree_manifest(repository, ("docs/example.md", ".gitattributes", *legacy_paths))
+    subprocess.run(["git", "add", "--", "docs/example.md", ".gitattributes", *legacy_paths], cwd=repository, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "fixture"], cwd=repository, check=True)
 
     monkeypatch.setattr(

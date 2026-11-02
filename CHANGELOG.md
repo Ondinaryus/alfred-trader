@@ -8,6 +8,15 @@ Current repository release: `v0.5.1`
 
 Next planned release: not scheduled
 
+## [Unreleased] — Narrow immutable legacy classification
+
+- Founder-approved `publication-immutable-legacy-evidence-v1`: only the two exact
+  historical systemd template paths, original raw SHA256/Git blobs and regular
+  non-executable modes are conditionally classified as source evidence.
+- Full-history/credential scans, original frozen pins, Constitution and default
+  deployment/prototype/data denials remain effective. No deployment or runtime
+  authority is granted, and no main/remote ref is changed by local review.
+
 ## [Unreleased] — Phase 9 implementation
 
 - Added isolated baseline/challenger decision orchestration, immutable
