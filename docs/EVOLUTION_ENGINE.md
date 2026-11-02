@@ -2,6 +2,19 @@
 
 ## Status and purpose
 
+Evolution v2 adds an isolated, manual COMPLETE PositionOutcome ingestion
+foundation: versioned activation/no-backfill policy, immutable receipts and
+frozen research cohorts, plus readiness-gated factual observations and descriptive
+diagnoses. It does not add training, runner integration or
+promotion. See [the ingestion contract](EVOLUTION_V2_INGESTION.md).
+
+Step 3 adds [manual cohort-bound hypotheses and immutable experiment plans](EVOLUTION_V2_MANUAL_PLANS.md).
+Plans remain PLANNED with training disabled; their prospective test windows are
+not opened or evaluated.
+
+Step 4A adds [proof-only training safety](EVOLUTION_V2_TRAINING_SAFETY.md), ending
+at READY_FOR_AUTHORIZATION. It provides no approval or fitting execution.
+
 The Evolution Engine is ALFRED Trader's controlled research-and-improvement
 foundation. It preserves evidence, turns observations into testable hypotheses,
 tracks reproducible experiments, evaluates candidates against predeclared gates,

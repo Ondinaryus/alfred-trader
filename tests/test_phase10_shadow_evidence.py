@@ -40,7 +40,7 @@ def test_runner_lifecycle_restart_and_wait_counterfactual(tmp_path):
 
 def test_frozen_window_and_immutable_outcome(tmp_path):
     evidence = EvidenceStore(tmp_path / "p10.sqlite3")
-    runner = ShadowEvidenceRunner(evidence)
+    runner = ShadowEvidenceRunner(evidence, ShadowStore(tmp_path / "p9.sqlite3"))
     window = runner.freeze_window(start=T0, end=T0 + timedelta(days=1))
     assert not evidence.save_window(window)
     with pytest.raises(ValueError):

@@ -8,14 +8,44 @@ Current repository release: `v0.5.1`
 
 Next planned release: not scheduled
 
-## [Unreleased] — Narrow immutable legacy classification
+## [Unreleased] — GIT-004E local integration closeout
 
-- Founder-approved `publication-immutable-legacy-evidence-v1`: only the two exact
-  historical systemd template paths, original raw SHA256/Git blobs and regular
-  non-executable modes are conditionally classified as source evidence.
-- Full-history/credential scans, original frozen pins, Constitution and default
-  deployment/prototype/data denials remain effective. No deployment or runtime
-  authority is granted, and no main/remote ref is changed by local review.
+- Reuse the reviewed source candidate, exact two-template policy and separate
+  Phase 8 test fix; no business module, risk control or old assertion is changed.
+- Document exact-tree local verification and a fail-closed, private-data-safe
+  CI/PR review plan. GitHub CI remains NOT_RUN and clean hosted provisioning
+  remains BLOCKED; local results do not authorize publication or merge.
+- Runtime NOT_GRANTED, V2 inactive, ADIM252 paused. No remote resource, push, PR,
+  merge, tag, release, deployment or live trading is performed.
+
+## [Unreleased] — GIT-004B final local preparation
+
+- Reused the 81-file source candidate, separate Phase 8 fix and authentic pinned
+  Window 2 input. No historical test assertion or evidence row is weakened.
+- Applied the founder-approved two-template classification scope locally only.
+- Added CI preflight for the exact private snapshot and a zero-skip/zero-failure
+  complete-suite gate. No automatic private-data download/upload, secret, fixture
+  encoding, synthetic historical replacement or publication exception is added.
+- Clean hosted CI remains blocked until a separately approved safe fixture
+  provisioning mechanism actually exists; local green tests are not hosted CI.
+
+## [Unreleased] — Immutable legacy evidence classification
+
+- Founder-approved `publication-immutable-legacy-evidence-v1`: classify
+  exactly two existing service templates by original path/blob/raw SHA256/mode.
+- Credential scans, frozen controls and default prototype/runtime denials remain
+  unchanged. Only the narrow classification is approved; no general deployment,
+  credential exception, live trading or runtime authorization is granted.
+
+## [Unreleased] — Main source integration v1 (local candidate)
+
+- Selected preserved pipeline, Phase 9 accounting, Phase 10 lifecycle/performance,
+  read-only dashboard, Entry/provenance and offline Evolution research source
+  with matching tests and docs; see `docs/MAIN_SOURCE_INTEGRATION_V1.md`.
+- Decoupled spot JSON/path validation from deferred approval/execution workflows;
+  added narrow validation regressions and an explicit Altair dependency.
+- Preserved the separate Phase 8 fixture commit. No prototype publication,
+  policy adoption, runtime activation, training or release authorization.
 
 ## [Unreleased] — Phase 9 implementation
 

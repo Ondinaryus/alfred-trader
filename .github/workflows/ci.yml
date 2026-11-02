@@ -66,11 +66,14 @@ jobs:
       - name: Verify publication safety and frozen integrity
         run: python scripts/publication_policy.py verify-repository --root .
 
+      - name: Require the authentic Window 2 input without fetching private data
+        run: python scripts/ci_verify.py --preflight-only
+
       - name: Run complete test suite
         shell: bash
         run: |
           set -o pipefail
-          python -m pytest -q | tee pytest-summary.txt
+          python scripts/ci_verify.py | tee pytest-summary.txt
 
       - name: Preserve verification summary
         uses: actions/upload-artifact@v4

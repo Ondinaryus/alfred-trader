@@ -17,9 +17,9 @@ UTC = timezone.utc
 
 class ShadowEvidenceRunner:
     """One-cycle worker plus a supervised lifecycle API. It has no execution path."""
-    def __init__(self, evidence: EvidenceStore | None = None, phase9: ShadowStore | None = None,
-                 *, evolution: EvolutionMemory | None = None, runner_id: str = "phase10-shadow") -> None:
-        self.evidence = evidence or EvidenceStore(); self.phase9 = phase9 or ShadowStore()
+    def __init__(self, evidence: EvidenceStore, phase9: ShadowStore,
+                  *, evolution: EvolutionMemory | None = None, runner_id: str = "phase10-shadow") -> None:
+        self.evidence = evidence; self.phase9 = phase9
         self.evolution = evolution; self.runner_id = runner_id
         self.started_at = datetime.now(UTC); self._stop_requested = False; self._cycles = 0
 

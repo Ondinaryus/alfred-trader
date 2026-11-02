@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+import json
 import os
 import sqlite3
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from statistics import pstdev
@@ -12,22 +14,48 @@ from typing import Any
 
 from alfred_trader.features import _ema
 from alfred_trader.news import NewsMacroStore
+from alfred_trader.news.serialization import event_from_payload, macro_from_payload
+from alfred_trader.news.snapshots import IntelligenceSnapshot
 from alfred_trader.phase6.features import build_narrative_features
-from alfred_trader.phase6.snapshots import build_snapshot as build_phase6_snapshot
+from alfred_trader.phase6.contracts import Phase6Snapshot
+from alfred_trader.phase6.serialization import narrative_from_payload, on_chain_from_payload
 from alfred_trader.phase6.store import Phase6Store
-from alfred_trader.phase7.snapshots import build_discovery_snapshot, build_scam_risk_snapshot
+from alfred_trader.phase7.serialization import candidate_from_payload, pool_from_payload, risk_from_payload
 from alfred_trader.phase7.store import Phase7Store
 
 from .contracts import Availability, ComponentSnapshot, DimensionState, UnifiedIntelligenceSnapshot
 from .regime import classify_regime
 
 UTC = timezone.utc
+DEFAULT_FRESHNESS_LIMITS = {
+    "market": timedelta(hours=2), "derivatives": timedelta(hours=2),
+    "news_events": timedelta(hours=24), "macro": timedelta(hours=48),
+    "on_chain": timedelta(hours=24), "narrative": timedelta(hours=24),
+    "token_discovery": timedelta(hours=24),
+}
+
+
+def _recent_as_of(store, table: str, as_of: datetime, limit: timedelta, converter) -> tuple:
+    """Read a received-time window; retain at most one older stale marker.
+
+    All table names come from fixed internal callers. Existing received-at
+    indexes keep the query independent of total historical row count.
+    """
+    with store._connect() as db:
+        rows = db.execute(f"SELECT payload_json FROM {table} WHERE received_at BETWEEN ? AND ? "
+                          "ORDER BY received_at", ((as_of - limit).isoformat(), as_of.isoformat())).fetchall()
+        if not rows:
+            rows = db.execute(f"SELECT payload_json FROM {table} WHERE received_at<=? "
+                              "ORDER BY received_at DESC LIMIT 1", (as_of.isoformat(),)).fetchall()
+    return tuple(converter(json.loads(row[0])) for row in rows)
 
 
 def _freshness(as_of: datetime, received: datetime | None, limit: timedelta) -> tuple[Availability, int | None]:
     if received is None:
         return Availability.UNAVAILABLE, None
-    seconds = max(0, int((as_of - received).total_seconds()))
+    seconds = int((as_of - received).total_seconds())
+    if seconds < 0:
+        return Availability.UNAVAILABLE, None
     return (Availability.AVAILABLE if seconds <= limit.total_seconds() else Availability.STALE), seconds
 
 
@@ -35,7 +63,10 @@ def _component(
     domain: str, as_of: datetime, values: dict[str, Any], *, observed=None, received=None,
     provenance=(), limit=timedelta(hours=24), unknowns=(), quality="UNKNOWN", confidence=None,
 ) -> ComponentSnapshot:
-    availability, age = _freshness(as_of, received, limit)
+    # A newly fetched historical observation is still old evidence. The later
+    # of the two ages must satisfy the limit before a component is fresh.
+    available_at = min((time for time in (observed, received) if time is not None), default=None)
+    availability, age = _freshness(as_of, available_at, limit)
     return ComponentSnapshot(
         domain=domain, as_of=as_of, availability=availability, freshness_seconds=age,
         observed_at=observed, received_at=received, provenance=tuple(provenance),
@@ -44,7 +75,9 @@ def _component(
     )
 
 
-def _historical_market(as_of: datetime, path: Path, symbol: str) -> ComponentSnapshot:
+def _historical_market(as_of: datetime, path: Path, symbol: str, limit: timedelta) -> ComponentSnapshot:
+    if not path.is_file():
+        return _component("market", as_of, {"symbol": symbol}, unknowns=("all technical/price features",), quality="NO_DATA")
     rows: list[tuple] = []
     cutoff_ms = int(as_of.timestamp() * 1000)
     try:
@@ -59,7 +92,7 @@ def _historical_market(as_of: datetime, path: Path, symbol: str) -> ComponentSna
         rows = []
     rows.reverse()
     if not rows:
-        return _component("market", as_of, {}, unknowns=("all technical/price features",), quality="NO_DATA")
+        return _component("market", as_of, {"symbol": symbol}, unknowns=("all technical/price features",), quality="NO_DATA")
     closes = [float(row[5]) for row in rows]
     volumes = [float(row[6]) for row in rows]
     returns = [current / previous - 1 for previous, current in zip(closes, closes[1:]) if previous > 0]
@@ -92,12 +125,14 @@ def _historical_market(as_of: datetime, path: Path, symbol: str) -> ComponentSna
     unknowns = tuple(key for key, value in values.items() if value is None)
     return _component("market", as_of, values, observed=latest_close, received=latest_close,
                       provenance=("data/alfred_historical.sqlite3", "binance_public_spot"),
-                      limit=timedelta(hours=2), unknowns=unknowns,
+                      limit=limit, unknowns=unknowns,
                       quality="CALCULATED_FROM_CANDLES", confidence=1.0 if len(rows) >= 30 else 0.5)
 
 
-def _derivatives(as_of: datetime, path: Path, symbol: str) -> ComponentSnapshot:
+def _derivatives(as_of: datetime, path: Path, symbol: str, limit: timedelta) -> ComponentSnapshot:
     from alfred_trader.derivatives.feature_store import SQLiteDerivativesFeatureStore
+    if not path.is_file():
+        return _component("derivatives", as_of, {}, unknowns=("funding", "open_interest", "CVD", "order_book"), quality="NO_DATA")
     try:
         row = SQLiteDerivativesFeatureStore(path).as_of(symbol, as_of)
     except (OSError, ValueError, sqlite3.Error):
@@ -109,71 +144,98 @@ def _derivatives(as_of: datetime, path: Path, symbol: str) -> ComponentSnapshot:
     unknowns = tuple(name for name, available in row.availability_mask.items() if not available)
     observed = row.timestamp
     return _component("derivatives", as_of, values, observed=observed, received=row.available_at,
-                      provenance=tuple(row.source_dataset_ids), limit=timedelta(hours=2),
+                      provenance=tuple(row.source_dataset_ids), limit=limit,
                       unknowns=unknowns, quality=f"COVERAGE_{row.coverage_score:.1f}",
                       confidence=row.coverage_score / 100)
 
 
-def _news_macro(as_of: datetime, path: Path) -> tuple[ComponentSnapshot, ComponentSnapshot]:
+def _news_macro(as_of: datetime, path: Path, limits: dict[str, timedelta]) -> tuple[ComponentSnapshot, ComponentSnapshot]:
     store = NewsMacroStore(path)
-    snapshot = __import__("alfred_trader.news.snapshots", fromlist=["build_snapshot"]).build_snapshot(store, as_of)
-    recent_cutoff = as_of - timedelta(hours=24)
+    snapshot = IntelligenceSnapshot(as_of,
+        _recent_as_of(store, "events", as_of, limits["news_events"], event_from_payload),
+        _recent_as_of(store, "macro_records", as_of, limits["macro"], macro_from_payload), store.health())
+    recent_cutoff = as_of - limits["news_events"]
     events = tuple(item for item in snapshot.events if item.published_at >= recent_cutoff)
-    received = max((item.received_at for item in (*snapshot.events, *snapshot.macro)), default=None)
-    observed = max((item.published_at for item in events), default=None)
+    historical = events or snapshot.events
+    received = max((item.received_at for item in historical), default=None)
+    observed = max((item.published_at for item in historical), default=None)
     news = _component("news_events", as_of, {
-        "recent_event_count": len(events),
-        "high_recent_count": sum(item.importance.value in {"HIGH", "CRITICAL"} for item in events),
-        "critical_recent_count": sum(item.importance.value == "CRITICAL" for item in events),
+        "recent_event_count": len(events) if events else None,
+        "high_recent_count": sum(item.importance.value in {"HIGH", "CRITICAL"} for item in events) if events else None,
+        "critical_recent_count": sum(item.importance.value == "CRITICAL" for item in events) if events else None,
         "event_recency_seconds": None if observed is None else int((as_of - observed).total_seconds()),
         "source_reliability": sorted({item.source_reliability.value for item in events}),
         "event_uncertainty": sum(item.confidence is None for item in events) / len(events) if events else None,
     }, observed=observed, received=received, provenance=tuple(sorted({item.provenance_url for item in events})),
-    limit=timedelta(hours=24), unknowns=("event uncertainty",) if not events else (),
+    limit=limits["news_events"], unknowns=("event uncertainty",) if not events else (),
     quality="POINT_IN_TIME_EVENTS", confidence=1.0 if events else None)
-    macro_values: dict[str, Any] = {"event_window": False, "macro_event_proximity_hours": None}
-    future_scheduled = [item.scheduled_at for item in snapshot.macro if item.scheduled_at and item.scheduled_at >= as_of]
+    macro_values: dict[str, Any] = {"event_window": None, "macro_event_proximity_hours": None}
+    future_scheduled = [item.scheduled_at for item in snapshot.macro
+                        if item.scheduled_at and item.scheduled_at >= as_of
+                        and (item.published_at or item.received_at) >= as_of - limits["macro"]]
     if future_scheduled:
         proximity = min(future_scheduled) - as_of
         macro_values["macro_event_proximity_hours"] = proximity.total_seconds() / 3600
         macro_values["event_window"] = proximity <= timedelta(hours=24)
     latest_by_category = {}
     for item in snapshot.macro:
-        latest_by_category[item.category.value] = item
+        if (item.effective_at and item.effective_at > as_of) or (item.scheduled_at and item.scheduled_at > as_of):
+            continue  # A known schedule is not a published actual.
+        if (item.effective_at or item.published_at or item.received_at) < as_of - limits["macro"]:
+            continue  # An old series value is not refreshed by another series.
+        category = item.category.value
+        current = latest_by_category.get(category)
+        if current is None or ((item.effective_at or item.published_at or item.received_at), item.received_at) > (
+                (current.effective_at or current.published_at or current.received_at), current.received_at):
+            latest_by_category[category] = item
     for category, item in latest_by_category.items():
         macro_values[category] = item.value if item.value is not None else item.actual
-    macro_observed = max((item.effective_at or item.published_at or item.received_at for item in snapshot.macro), default=None)
-    macro_received = max((item.received_at for item in snapshot.macro), default=None)
+    eligible_macro = tuple(item for item in snapshot.macro if not item.effective_at or item.effective_at <= as_of
+                           or (item.scheduled_at is not None and item.scheduled_at >= as_of))
+    macro_observed = max((item.effective_at if item.effective_at and item.effective_at <= as_of else None)
+                         or item.published_at or item.received_at for item in eligible_macro) if eligible_macro else None
+    macro_received = max((item.received_at for item in eligible_macro), default=None)
     macro = _component("macro", as_of, macro_values, observed=macro_observed, received=macro_received,
-                       provenance=tuple(sorted({item.provenance_url for item in snapshot.macro})),
-                       limit=timedelta(hours=48), unknowns=("rates/yields", "equity state", "USD proxy") if not snapshot.macro else (),
-                       quality="POINT_IN_TIME_MACRO", confidence=1.0 if snapshot.macro else None)
+                       provenance=tuple(sorted({item.provenance_url for item in eligible_macro})),
+                       limit=limits["macro"], unknowns=("rates/yields", "equity state", "USD proxy") if not latest_by_category else (),
+                       quality="POINT_IN_TIME_MACRO", confidence=1.0 if latest_by_category or future_scheduled else None)
     return news, macro
 
 
-def _phase6(as_of: datetime, path: Path) -> tuple[ComponentSnapshot, ComponentSnapshot, ComponentSnapshot]:
+def _phase6(as_of: datetime, path: Path, limits: dict[str, timedelta]) -> tuple[ComponentSnapshot, ComponentSnapshot, object]:
     store = Phase6Store(path)
-    snapshot = build_phase6_snapshot(store, as_of)
-    onchain = snapshot.on_chain
-    received = max((item.received_at for item in onchain), default=None)
-    observed = max((item.observed_at for item in onchain), default=None)
+    snapshot = Phase6Snapshot(as_of,
+        _recent_as_of(store, "on_chain", as_of, limits["on_chain"], on_chain_from_payload),
+        _recent_as_of(store, "narratives", as_of, limits["narrative"], narrative_from_payload), store.health())
+    onchain_all = tuple(item for item in snapshot.on_chain if item.observed_at <= as_of)
+    onchain = tuple(item for item in onchain_all if item.observed_at >= as_of - limits["on_chain"])
+    latest_metrics = {}
+    for item in onchain:
+        key = (item.source, item.chain, item.entity, item.metric)
+        if key not in latest_metrics or (item.observed_at, item.received_at) > (
+                latest_metrics[key].observed_at, latest_metrics[key].received_at):
+            latest_metrics[key] = item
+    current_metrics = tuple(latest_metrics.values())
+    received = max((item.received_at for item in onchain), default=None) if onchain else max((item.received_at for item in onchain_all), default=None)
+    observed = max((item.observed_at for item in onchain), default=None) if onchain else max((item.observed_at for item in onchain_all), default=None)
     values = {
-        "record_count": len(onchain),
-        "chains": sorted({item.chain for item in onchain}),
-        "fee_congestion": max((item.value for item in onchain if item.metric == "recommended_fastest_fee" and item.value is not None), default=None),
-        "chain_tvl": max((item.value for item in onchain if item.metric == "chain_tvl" and item.value is not None), default=None),
-        "activity_observations": sum(item.metric in {"n-transactions", "n-unique-addresses"} for item in onchain),
+        "record_count": len(onchain) if onchain else None,
+        "chains": sorted({item.chain for item in onchain}) if onchain else None,
+        "fee_congestion": max((item.value for item in current_metrics if item.metric == "recommended_fastest_fee" and item.value is not None), default=None),
+        "chain_tvl": max((item.value for item in current_metrics if item.metric == "chain_tvl" and item.value is not None), default=None),
+        "activity_observations": sum(item.metric in {"n-transactions", "n-unique-addresses"} for item in onchain) if onchain else None,
         "exchange_whale_flows": None,
     }
     unknowns = ("exchange/whale flows",) + (() if values["fee_congestion"] is not None else ("fee congestion",))
     onchain_component = _component("on_chain", as_of, values, observed=observed, received=received,
                                    provenance=tuple(sorted({item.provenance_url for item in onchain})),
-                                   limit=timedelta(hours=24), unknowns=unknowns,
+                                   limit=limits["on_chain"], unknowns=unknowns,
                                    quality="POINT_IN_TIME_ON_CHAIN", confidence=0.8 if onchain else None)
-    narratives = snapshot.narratives
+    narratives_all = tuple(item for item in snapshot.narratives if item.observed_at <= as_of)
+    narratives = tuple(item for item in narratives_all if item.observed_at >= as_of - limits["narrative"])
     features = build_narrative_features(narratives, as_of=as_of)
-    received_n = max((item.received_at for item in narratives), default=None)
-    observed_n = max((item.observed_at for item in narratives), default=None)
+    received_n = max((item.received_at for item in narratives or narratives_all), default=None)
+    observed_n = max((item.observed_at for item in narratives or narratives_all), default=None)
     narrative = _component("narrative", as_of, {
         "mention_velocity": max((item.mention_velocity for item in features), default=None),
         "acceleration": max((item.acceleration for item in features), default=None),
@@ -181,26 +243,52 @@ def _phase6(as_of: datetime, path: Path) -> tuple[ComponentSnapshot, ComponentSn
         "topics": [item.topic for item in features],
         "is_representative_sentiment": False,
     }, observed=observed_n, received=received_n,
-    provenance=tuple(sorted({item.source for item in narratives})), limit=timedelta(hours=24),
+    provenance=tuple(sorted({item.source for item in narratives})), limit=limits["narrative"],
     unknowns=("representative social sentiment", "bot/spam certainty"),
     quality="ACTIVITY_PROXY_ONLY", confidence=0.4 if narratives else None)
     return onchain_component, narrative, snapshot
 
 
-def _phase7(as_of: datetime, path: Path) -> ComponentSnapshot:
+def _phase7(as_of: datetime, path: Path, limit: timedelta) -> ComponentSnapshot:
     store = Phase7Store(path)
-    discovery = build_discovery_snapshot(store, as_of)
-    risks = build_scam_risk_snapshot(store, as_of)
-    received = max((item.received_at for item in (*discovery.candidates, *discovery.pools, *risks.risks)), default=None)
-    observed = max((item.observed_at for item in (*discovery.pools, *risks.risks)), default=None)
+    all_candidates = _recent_as_of(store, "candidates", as_of, limit, candidate_from_payload)
+    all_pools = _recent_as_of(store, "pools", as_of, limit, pool_from_payload)
+    all_risks = _recent_as_of(store, "risks", as_of, limit, risk_from_payload)
+    def newest_per_identity(records, key, observed):
+        latest = {}
+        for item in records:
+            identity = key(item)
+            previous = latest.get(identity)
+            if previous is None or (observed(item), item.received_at, item.fingerprint) > (
+                    observed(previous), previous.received_at, previous.fingerprint):
+                latest[identity] = item
+        return tuple(latest[identity] for identity in sorted(latest))
+
+    candidates = newest_per_identity(
+        (item for item in all_candidates if item.discovered_at >= as_of - limit),
+        lambda item: (item.source, item.chain, item.token_address.lower()), lambda item: item.discovered_at)
+    pools = newest_per_identity(
+        (item for item in all_pools if item.observed_at >= as_of - limit),
+        lambda item: (item.source, item.chain, item.pool_address.lower()), lambda item: item.observed_at)
+    risks_eligible = newest_per_identity(
+        (item for item in all_risks if item.observed_at >= as_of - limit),
+        lambda item: (item.source, item.chain, item.token_address.lower()), lambda item: item.observed_at)
+    all_records = (*all_candidates, *all_pools, *all_risks)
+    received = max((item.received_at for item in (candidates + pools + risks_eligible) or all_records), default=None)
+    observed = max((item.observed_at for item in pools + risks_eligible), default=None)
+    if observed is None:
+        observed = max((item.discovered_at for item in candidates), default=None)
+    if observed is None:
+        observed = max((item.observed_at if hasattr(item, "observed_at") else item.discovered_at for item in all_records), default=None)
     return _component("token_discovery", as_of, {
-        "candidate_count": len(discovery.candidates), "pool_count": len(discovery.pools),
-        "risk_count": len(risks.risks), "risk_unknown_components": sum(
-            item.holder_concentration.value == "UNKNOWN" for item in risks.risks),
+        "candidate_count": len(candidates) if candidates else None,
+        "pool_count": len(pools) if pools else None,
+        "risk_count": len(risks_eligible) if risks_eligible else None,
+        "risk_unknown_components": sum(item.holder_concentration.value == "UNKNOWN" for item in risks_eligible) if risks_eligible else None,
     }, observed=observed, received=received,
-    provenance=tuple(sorted({item.source for item in discovery.health})), limit=timedelta(hours=24),
-    unknowns=("token safety", "deployer risk") if risks.risks else ("token discovery",),
-    quality="RESEARCH_ONLY", confidence=0.5 if discovery.pools else None)
+    provenance=tuple(sorted({item.provenance_url for item in (candidates + pools + risks_eligible)})), limit=limit,
+    unknowns=("token safety", "deployer risk") if risks_eligible else ("token discovery", "token safety", "deployer risk"),
+    quality="RESEARCH_ONLY", confidence=0.5 if pools else None)
 
 
 def detect_disagreements(market: ComponentSnapshot, derivatives: ComponentSnapshot,
@@ -215,7 +303,7 @@ def detect_disagreements(market: ComponentSnapshot, derivatives: ComponentSnapsh
             disagreements.append("price rising while open interest falls")
     if market.availability is Availability.AVAILABLE and market.values.get("trend_state") == "TREND_UP" and regime.event_macro_risk.value in {"ELEVATED", "EVENT_WINDOW", "EXTREME"}:
         disagreements.append("bullish technical state during elevated macro/event risk")
-    if narrative.availability is Availability.AVAILABLE and (narrative.values.get("acceleration") or 0) > 0 and token.values.get("pool_count", 0) > 0 and token.values.get("risk_unknown_components", 0) > 0:
+    if narrative.availability is Availability.AVAILABLE and token.availability is Availability.AVAILABLE and (narrative.values.get("acceleration") or 0) > 0 and (token.values.get("pool_count") or 0) > 0 and (token.values.get("risk_unknown_components") or 0) > 0:
         disagreements.append("narrative acceleration with incomplete token/liquidity risk evidence")
     if regime.volatility.value in {"HIGH", "EXTREME"} and regime.liquidity.value is DimensionState.THIN:
         disagreements.append("high volatility with thin order book")
@@ -232,29 +320,27 @@ def build_unified_snapshot(
     phase7_path: str | Path | None = None,
     symbol: str = "BTCUSDT",
     previous=None,
+    freshness_limits: dict[str, timedelta] | None = None,
 ) -> UnifiedIntelligenceSnapshot:
     if as_of.tzinfo is None or as_of.utcoffset() is None:
         raise ValueError("as_of must be timezone-aware.")
     point = as_of.astimezone(UTC)
+    limits = {**DEFAULT_FRESHNESS_LIMITS, **(freshness_limits or {})}
+    if any(value <= timedelta(0) for value in limits.values()):
+        raise ValueError("freshness limits must be positive")
+    # A validation-only database is never a substitute for an empty production
+    # store. It remains accessible only when explicitly supplied by a caller.
     phase7_default = Path(phase7_path or os.environ.get("ALFRED_PHASE7_DB", "data/phase7_token_risk.sqlite3"))
-    if not phase7_default.exists() or phase7_default.stat().st_size == 0:
-        runtime = Path("data/phase7_runtime_validation.sqlite3")
-        phase7_default = runtime if runtime.exists() else phase7_default
-    elif phase7_default.name == "phase7_token_risk.sqlite3":
-        try:
-            with sqlite3.connect(phase7_default) as db:
-                has_records = any(db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in ("candidates", "pools", "risks"))
-            runtime = Path("data/phase7_runtime_validation.sqlite3")
-            if not has_records and runtime.exists():
-                phase7_default = runtime
-        except sqlite3.Error:
-            pass
-    market = _historical_market(point, Path(historical_path), symbol)
-    derivatives = _derivatives(point, Path(derivatives_path), symbol)
-    news, macro = _news_macro(point, Path(news_path))
-    onchain, narrative, _ = _phase6(point, Path(phase6_path))
-    token = _phase7(point, phase7_default)
-    regime = classify_regime(market, derivatives, news, macro, previous=previous, as_of=point)
+    market = _historical_market(point, Path(historical_path), symbol, limits["market"])
+    derivatives = _derivatives(point, Path(derivatives_path), symbol, limits["derivatives"])
+    news, macro = _news_macro(point, Path(news_path), limits)
+    onchain, narrative, _ = _phase6(point, Path(phase6_path), limits)
+    token = _phase7(point, phase7_default, limits["token_discovery"])
+    # A fresh equity/yield price is not proof of *no* upcoming macro event.
+    # Keep its actual component for consumers, but do not offer it to the
+    # unchanged Regime Brain as evidence that missing calendar data is normal.
+    regime_macro = replace(macro, availability=Availability.UNAVAILABLE) if macro.values.get("event_window") is None else macro
+    regime = classify_regime(market, derivatives, news, regime_macro, previous=previous, as_of=point)
     disagreements = detect_disagreements(market, derivatives, narrative, token, regime)
     unknowns = sorted({f"{component.domain}: {unknown}" for component in (market, derivatives, news, macro, onchain, narrative, token) for unknown in component.unknowns})
     health = {component.domain: component.availability for component in (market, derivatives, news, macro, onchain, narrative, token)}

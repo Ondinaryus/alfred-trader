@@ -19,7 +19,7 @@ def _jsonable(value):
 
 
 class EvidenceStore:
-    def __init__(self, path: str | Path = "data/phase10_shadow_evidence.sqlite3") -> None:
+    def __init__(self, path: str | Path) -> None:
         self.path = Path(path); self.path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(self.path) as db:
             db.executescript("""

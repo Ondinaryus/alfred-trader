@@ -21,10 +21,43 @@ readiness gates without training or promotion.
 
 It does **not** place real orders and has no authenticated trading connector.
 
-[Immutable legacy evidence policy](docs/IMMUTABLE_LEGACY_EVIDENCE.md) records the
-founder-approved classification of two exact historical service-template pins.
-It permits no deployment, execution, prototype publication, credential exemption
-or runtime activation. This local review does not update main or remote refs.
+[Immutable legacy evidence policy](docs/IMMUTABLE_LEGACY_EVIDENCE.md) implements
+the founder-approved classification of two exact pinned historical templates in
+this local review candidate only. It permits neither deployment, execution,
+prototype publication nor credential exemptions. Main is not updated here.
+
+[GIT-004B final preparation and CI](docs/GIT_004B_FINAL_MAIN_PREPARATION.md)
+records the required authentic Window 2 input and fail-closed complete-test gate.
+The private fixture is not in Git; hosted CI provisioning remains BLOCKED.
+
+[GIT-004E local closeout and secure CI/PR review plan](docs/GIT_004E_LOCAL_REVIEW_PLAN.md)
+separates locally verified commits from unrun GitHub CI. Runtime remains
+NOT_GRANTED; no publication, merge or deployment is performed.
+
+Evolution v2's manual COMPLETE-outcome ingestion and readiness-gated descriptive
+research are documented in
+[EVOLUTION_V2_INGESTION.md](docs/EVOLUTION_V2_INGESTION.md). It adds no automatic
+training, promotion or Phase 10 runner integration.
+
+The [Step 4A training-safety validator](docs/EVOLUTION_V2_TRAINING_SAFETY.md)
+checks immutable proofs only; READY_FOR_AUTHORIZATION is not training approval.
+
+[Main source integration scope](docs/MAIN_SOURCE_INTEGRATION_V1.md) lists the
+selected repairs, offline research contracts and deferred developments. Training
+authorization/execution implementations and frozen prototypes are not included.
+V2 stays inactive; runtime is NOT_GRANTED and ADIM252 is paused.
+
+[Prospective spot evidence infrastructure](docs/SPOT_EVIDENCE.md) captures supplied
+raw bytes into a separate external store with finality, clocks, gaps and immutable
+seals. It includes no network collector and creates no Entry dataset.
+
+[Observed Entry label v2 contracts](docs/OBSERVED_ENTRY_LABEL_V2.md) define pure
+post-decision reference-price targets over 180 minutes. V1 remains unchanged and
+nominal-close simulation only; v2 is not connected to training or dataset building.
+
+[Locally sampled Entry v3 contracts](docs/SAMPLED_ENTRY_LABEL_V3.md) freeze a
+30-second midpoint sampling policy with 360 required slots and explicit local
+provenance. They include no collector and make no complete-market-path or fill claim.
 
 ## Setup
 
@@ -419,6 +452,13 @@ is never randomly shuffled, and model metadata/artifacts cannot silently
 overwrite an existing ID.
 
 ## Run tests
+
+Local opt-in Phase 5–8 intelligence recovery and the read-only audit CLI are
+documented in [`docs/V0_11_PHASE5_8_RECOVERY.md`](docs/V0_11_PHASE5_8_RECOVERY.md).
+Neither is deployed or attached to a frozen Phase 10 evidence window by default.
+The local-only Phase 9 shadow-exit and equity-ledger recovery, explicit research
+Exit Brain configuration, and read-only performance CLI are described in
+[`docs/PHASE_9_DECISION_SHADOW.md`](docs/PHASE_9_DECISION_SHADOW.md).
 
 ```bash
 python -m pytest -q
