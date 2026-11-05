@@ -28,7 +28,10 @@ prototype publication nor credential exemptions. Main is not updated here.
 
 [GIT-004B final preparation and CI](docs/GIT_004B_FINAL_MAIN_PREPARATION.md)
 records the required authentic Window 2 input and fail-closed complete-test gate.
-The private fixture is not in Git; hosted CI provisioning remains BLOCKED.
+The private fixture is not in Git and must never enter normal hosted CI.
+[GIT-005 CI completion](docs/CI_COMPLETION_GIT005.md) defines a frozen public/private
+test partition and a GitHub-authenticated exact-commit full gate. Public success
+alone is not full CI success; confidential Window 2 evidence stays local.
 
 [GIT-004E local closeout and secure CI/PR review plan](docs/GIT_004E_LOCAL_REVIEW_PLAN.md)
 separates locally verified commits from unrun GitHub CI. Runtime remains

@@ -8,6 +8,17 @@ Current repository release: `v0.5.1`
 
 Next planned release: not scheduled
 
+## [Unreleased] - GIT-005 authenticated CI completion
+
+- Add the versioned `git005-test-partition-v1` exact test-ID contract. Run every
+  fixture-independent test in normal CI and explicitly require the two original
+  confidential Window 2 tests from the existing trusted local verifier.
+- Bind both results to the same clean commit SHA/tree and require a pinned-author
+  GitHub status plus digest-bound commit-comment attestation before the full gate
+  can pass. Public test success never substitutes for confidential verification.
+- Keep private inputs and raw evidence local, normal CI read-only, PR #1 Draft,
+  Runtime NOT_GRANTED, V2 inactive and ADIM252 paused. No merge or deployment.
+
 ## [Unreleased] — GIT-004E local integration closeout
 
 - Reuse the reviewed source candidate, exact two-template policy and separate

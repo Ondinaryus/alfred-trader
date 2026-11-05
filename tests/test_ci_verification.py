@@ -76,10 +76,12 @@ def test_complete_junit_counts_are_reported_without_inventing_passes(tmp_path):
     assert ci_verify.complete_junit_summary(path) == {"tests": 1, "passed": 1, "failures": 0, "errors": 0, "skipped": 0}
 
 
-def test_ci_requires_preflight_before_the_complete_suite():
+def test_ci_runs_explicit_public_partition_before_authenticated_full_gate():
     root = Path(__file__).resolve().parents[1]
     workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert workflow.index("python scripts/ci_verify.py --preflight-only") < workflow.index("python scripts/ci_verify.py |")
+    assert workflow.index("python scripts/ci_verify.py --public") < workflow.index("python scripts/ci_full_gate.py")
+    assert "--contract docs/CI_TEST_CONTRACT_V1.json" in workflow
+    assert "needs: verify" in workflow and "--wait-seconds 1200" in workflow
     assert "python -m pytest -q |" not in workflow
 
 
@@ -95,7 +97,10 @@ def test_ci_does_not_invent_a_private_data_download_or_runner():
     root = Path(__file__).resolve().parents[1]
     workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert "runs-on: ubuntu-latest" in workflow
-    assert "self-hosted" not in workflow and "download-artifact" not in workflow
+    assert "self-hosted" not in workflow
+    assert "public-test-result-${{ github.run_id }}" in workflow
+    assert "public-ci-result.json" in workflow and "public-ci-junit.xml" in workflow
+    assert "statuses: read" in workflow and "statuses: write" not in workflow
 
 
 def test_ci_creates_the_runtime_parent_before_pytest(tmp_path, monkeypatch):

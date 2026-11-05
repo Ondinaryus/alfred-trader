@@ -13,7 +13,12 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+import subprocess
 import xml.etree.ElementTree as ET
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts import ci_contract
 
 WINDOW2_FIXTURE_SHA256 = "b8f4a54c2936c4d38333ae4620d67d56f934ac685491e48c5b966d8c1f0733ea"
 WINDOW2_FIXTURE_BYTES = 335872
@@ -98,13 +103,90 @@ def run_complete_suite(root: Path, junit_path: Path, *, plugins: tuple = (), bas
     return 0
 
 
+def git_identity(root: Path, expected_commit: str) -> tuple[str, str]:
+    """Bind only a clean, exact committed checkout; never a source overlay."""
+    ci_contract.object_id(expected_commit)
+    def query(*args: str) -> str:
+        result = subprocess.run(["git", "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", *args],
+            cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        if result.returncode:
+            raise VerificationBlocked("CI_GIT_IDENTITY_UNAVAILABLE")
+        return result.stdout.decode("utf-8").strip()
+    commit, tree = query("rev-parse", "HEAD"), query("rev-parse", "HEAD^{tree}")
+    if commit != expected_commit or query("status", "--porcelain=v1", "--untracked-files=all"):
+        raise VerificationBlocked("CI_EXACT_CLEAN_COMMIT_REQUIRED")
+    return ci_contract.object_id(commit), ci_contract.object_id(tree)
+
+
+class PublicPartition:
+    """All tests are assigned explicitly; two are required externally, not skips."""
+    def __init__(self, contract: dict) -> None:
+        self.contract = contract
+        self.public: list[str] = []
+
+    def pytest_deselected(self, items) -> None:
+        raise VerificationBlocked("CI_UNDECLARED_TEST_DESELECTION_DENIED")
+
+    def pytest_collection_modifyitems(self, session, config, items) -> None:
+        self.public, private = ci_contract.partition([item.nodeid for item in items], self.contract)
+        by_id = {item.nodeid: item for item in items}
+        items[:] = [by_id[node] for node in self.public]
+        print("CI_EXPLICIT_PARTITION_JSON=" + json.dumps({"all": len(self.contract["all_nodes"]),
+            "public": len(self.public), "confidential_required_externally": private,
+            "confidential_state": "PENDING_AUTHENTICATED_LOCAL_VERIFICATION", "silently_skipped": 0}, sort_keys=True))
+
+
+def run_public_suite(root: Path, contract_path: Path, commit: str, result_path: Path, junit_path: Path,
+                     *, plugins: tuple = (), basetemp: Path | None = None) -> int:
+    """Execute the complete public partition without any private input."""
+    if os.environ.get("PYTEST_ADDOPTS", "").strip():
+        raise VerificationBlocked("CI_TEST_SELECTION_OVERRIDE_DENIED")
+    if (root / "data/phase10_shadow_evidence.sqlite3").exists():
+        raise VerificationBlocked("PUBLIC_CI_PRIVATE_INPUT_PRESENT")
+    identity = git_identity(root, commit)
+    contract = ci_contract.load_contract(contract_path)
+    partitioner = PublicPartition(contract)
+    import pytest
+    temp = basetemp or Path(tempfile.mkdtemp(prefix="alfred-public-ci-"))
+    temp.mkdir(parents=True, exist_ok=True)
+    code = pytest.main(["-q", "--tb=short", "--rootdir", str(root), "-o", "addopts=", "-o", "cache_dir=" + str(temp / "cache"),
+        "--basetemp", str(temp / "cases"), "--junitxml", str(junit_path), str(root / "tests")], plugins=[partitioner, *plugins])
+    if code:
+        return int(code)
+    counts = complete_junit_summary(junit_path)
+    xml = ET.fromstring(junit_path.read_bytes())
+    nodes = [case.attrib.get("classname", "").replace(".", "/") + ".py::" + case.attrib.get("name", "") for case in xml.iter("testcase")]
+    if nodes != partitioner.public or counts["tests"] != len(partitioner.public):
+        raise VerificationBlocked("CI_PUBLIC_COLLECTION_EXECUTION_MISMATCH")
+    if git_identity(root, commit) != identity:
+        raise VerificationBlocked("CI_SOURCE_CHANGED_DURING_TESTS")
+    value = {"schema": "ALFRED-PUBLIC-CI-RESULT-1", "commit": identity[0], "tree": identity[1],
+        "contract_sha256": ci_contract.fingerprint(contract), "version": ci_contract.CONTRACT_VERSION,
+        "all_count": len(contract["all_nodes"]), "public_count": len(partitioner.public),
+        "public_nodes_sha256": ci_contract.fingerprint(partitioner.public), "private_nodes": list(ci_contract.PRIVATE_NODES),
+        "private_state": "PENDING_AUTHENTICATED_LOCAL_VERIFICATION", "counts": counts, "full_gate_green": False}
+    ci_contract.validate_public_result(value, contract, *identity)
+    with result_path.open("xb") as stream:
+        stream.write(ci_contract.canonical(value))
+    print("CI_PUBLIC_RESULT_JSON=" + json.dumps(value, sort_keys=True))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument("--junit", type=Path)
+    parser.add_argument("--public", action="store_true", help="Run the explicit fixture-independent partition only")
+    parser.add_argument("--contract", type=Path)
+    parser.add_argument("--commit")
+    parser.add_argument("--result", type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.public:
+            if not all((args.contract, args.commit, args.result, args.junit)) or args.preflight_only:
+                raise VerificationBlocked("PUBLIC_CI_EXPLICIT_CONTRACT_COMMIT_AND_OUTPUTS_REQUIRED")
+            return run_public_suite(args.root, args.contract, args.commit, args.result, args.junit)
         fixture = verify_window2_fixture(args.root / "data/phase10_shadow_evidence.sqlite3")
         if args.preflight_only:
             print(json.dumps({"status": "PINNED_LOCAL_INPUT_VERIFIED", **fixture,
@@ -112,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         output = args.junit or Path(tempfile.mkdtemp(prefix="alfred-ci-report-")) / "results.xml"
         return run_complete_suite(args.root, output)
-    except VerificationBlocked as error:
+    except (VerificationBlocked, ci_contract.ContractBlocked) as error:
         print(json.dumps({"status": "BLOCKED", "reason": str(error)}, sort_keys=True), file=sys.stderr)
         return 2
 
