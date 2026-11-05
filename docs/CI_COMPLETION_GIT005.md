@@ -69,6 +69,14 @@ by contributed PR code. Existing branch protection is not bypassed or modified.
 
 ## PR and publication state
 
+The qualified coverage collector is pinned to pytest 9.1.1; version drift fails
+closed rather than silently updating test IDs. A synthetic Git regression fixture
+also aligns its disposable worktree's executable bit with the deliberately bad
+index mode before returning to the clean branch. This is needed on Linux and does
+not relax publication policy: the test verifies clean mode 100644 on the current
+branch, retained mode 100755 on the other ref, and rejection of that historical
+mode. The test-ID contract and confidential verifier source closure are unchanged.
+
 PR #1 stays Draft throughout implementation and verification. Only actual GitHub
 results for its current head may be described as green. Earlier 1083-test local
 evidence does not attest a new commit. All newly added CI tests are included in

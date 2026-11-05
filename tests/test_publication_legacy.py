@@ -176,9 +176,16 @@ def test_bad_historical_version_still_denies_after_restoring_original_bytes(repo
 
 def test_other_ref_bad_mode_cannot_hide_behind_clean_current_branch(repository: Path) -> None:
     git(repository, "checkout", "-q", "-b", "synthetic-bad-mode")
+    # Linux tracks executable bits; align the disposable worktree with the
+    # staged mode so the later checkout tests policy, not a dirty-mode conflict.
+    target = repository / PATHS[0]
+    target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     git(repository, "update-index", "--chmod=+x", "--", PATHS[0])
     git(repository, "commit", "-q", "-m", "synthetic forbidden historical mode")
     git(repository, "checkout", "-q", "main")
+    assert git(repository, "status", "--porcelain=v1") == b""
+    assert git(repository, "ls-files", "--stage", "--", PATHS[0]).split()[0] == b"100644"
+    assert git(repository, "ls-tree", "synthetic-bad-mode", "--", PATHS[0]).split()[0] == b"100755"
     with pytest.raises(policy.PolicyError, match="forbidden historical type or mode"):
         policy.scan_git_history(repository)
 
