@@ -128,7 +128,12 @@ class PublicPartition:
         raise VerificationBlocked("CI_UNDECLARED_TEST_DESELECTION_DENIED")
 
     def pytest_collection_modifyitems(self, session, config, items) -> None:
-        self.public, private = ci_contract.partition([item.nodeid for item in items], self.contract)
+        collected = [item.nodeid for item in items]
+        if sorted(collected) != self.contract["all_nodes"]:
+            expected, actual = set(self.contract["all_nodes"]), set(collected)
+            print("CI_COLLECTION_DRIFT_JSON=" + json.dumps({"expected_count": len(expected), "actual_count": len(actual),
+                "missing": sorted(expected - actual)[:20], "extra": sorted(actual - expected)[:20]}, sort_keys=True), flush=True)
+        self.public, private = ci_contract.partition(collected, self.contract)
         by_id = {item.nodeid: item for item in items}
         items[:] = [by_id[node] for node in self.public]
         print("CI_EXPLICIT_PARTITION_JSON=" + json.dumps({"all": len(self.contract["all_nodes"]),
