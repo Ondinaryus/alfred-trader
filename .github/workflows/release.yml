@@ -28,6 +28,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: read
+      statuses: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -37,14 +39,41 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          ref: ${{ github.sha }}
 
-      - name: Download CI verification summary
+      - name: Download the public result from this same reusable CI run
         uses: actions/download-artifact@v4
         with:
-          name: pytest-summary-${{ github.run_id }}
-          path: release-verification
+          name: public-test-result-${{ github.run_id }}
+          path: ${{ runner.temp }}/release-verification
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Require exact-run artifact and authenticated full CI before release creation
+        id: artifact-verification
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ALFRED_EXPECTED_COMMIT: ${{ github.sha }}
+          ALFRED_WORKFLOW_REF: ${{ github.workflow_ref }}
+          ALFRED_EVENT: ${{ github.event_name }}
+          GATE_COMMIT: ${{ needs.verify.outputs.verified_commit }}
+          GATE_RUN_ID: ${{ needs.verify.outputs.verified_run_id }}
+          GATE_RUN_ATTEMPT: ${{ needs.verify.outputs.verified_run_attempt }}
+          GATE_PUBLIC_SHA256: ${{ needs.verify.outputs.public_result_sha256 }}
+        run: |
+          python scripts/ci_release_gate.py \
+            --contract docs/CI_TEST_CONTRACT_V2.json \
+            --commit "$ALFRED_EXPECTED_COMMIT" \
+            --public-result "$RUNNER_TEMP/release-verification/public-ci-result.json" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --workflow-ref "$ALFRED_WORKFLOW_REF" --event "$ALFRED_EVENT" \
+            --gate-commit "$GATE_COMMIT" --gate-run-id "$GATE_RUN_ID" \
+            --gate-run-attempt "$GATE_RUN_ATTEMPT" --gate-public-sha256 "$GATE_PUBLIC_SHA256" \
+            --github-output "$GITHUB_OUTPUT"
 
       - name: Create GitHub release from the verified tag
+        env:
+          ALFRED_TEST_SUMMARY: ${{ steps.artifact-verification.outputs.test_summary }}
         shell: bash
         run: |
           set -euo pipefail
@@ -60,9 +89,9 @@ jobs:
             echo "Refusing lightweight release tag: $GITHUB_REF_NAME" >&2
             exit 1
           fi
-          test_summary="$(tail -n 1 release-verification/pytest-summary.txt)"
-          if [[ ! "$test_summary" =~ [0-9]+[[:space:]]+passed ]]; then
-            echo "CI artifact does not contain a passing test count" >&2
+          test_summary="$ALFRED_TEST_SUMMARY"
+          if [[ ! "$test_summary" =~ ^[0-9]+[[:space:]]passed[[:space:]]\([0-9]+[[:space:]]public[[:space:]]\+[[:space:]]2[[:space:]]authenticated[[:space:]]confidential\)$ ]]; then
+            echo "Authenticated full verification summary is missing or invalid" >&2
             exit 1
           fi
           phase="$(awk -v tag="$GITHUB_REF_NAME" '

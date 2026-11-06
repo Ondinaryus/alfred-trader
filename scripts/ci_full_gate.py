@@ -1,8 +1,10 @@
 """Read-only GitHub-authenticated full gate; receives no private fixture/key."""
 from __future__ import annotations
 import argparse
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import time
@@ -58,6 +60,25 @@ def verify_once(public: dict, contract: dict, commit: str, tree: str) -> dict:
         "attestation_sha256": ci_contract.fingerprint(private), "full_gate_green": True, "runtime": "NOT_GRANTED"}
 
 
+def workflow_outputs(path: Path, commit: str, public_raw: bytes) -> None:
+    """Emit same-run bindings only after authenticated complete verification.
+
+    The public JSON cannot create these outputs: the calling step and job must
+    succeed, and the reusable workflow exposes them from this full-gate job only.
+    Hash the exact bytes already parsed/verified, not a subsequent filesystem read.
+    """
+    ci_contract.object_id(commit)
+    run_id, attempt = (os.environ.get(key, "") for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+    if (os.environ.get("GITHUB_REPOSITORY") != ci_contract.REPOSITORY
+            or any(re.fullmatch(r"[1-9][0-9]{0,19}", value) is None for value in (run_id, attempt))):
+        raise ci_contract.ContractBlocked("FULL_GATE_WORKFLOW_BINDING_REQUIRED")
+    outputs = {"verified_commit": commit, "verified_run_id": run_id, "verified_run_attempt": attempt,
+               "public_result_sha256": hashlib.sha256(public_raw).hexdigest()}
+    with path.open("a", encoding="ascii", newline="\n") as stream:
+        for key, value in outputs.items():
+            stream.write(key + "=" + value + "\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
@@ -65,18 +86,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--public-result", type=Path, required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--wait-seconds", type=int, default=0)
+    parser.add_argument("--github-output", type=Path)
     args = parser.parse_args(argv)
     try:
         if not 0 <= args.wait_seconds <= 1200:
             raise ci_contract.ContractBlocked("BOUNDED_FULL_GATE_WAIT_REQUIRED")
         commit, tree = ci_verify.git_identity(args.root, args.commit)
         contract = ci_contract.load_contract(args.contract)
-        public = ci_contract.strict_json(args.public_result.read_bytes())
+        public_raw = args.public_result.read_bytes()
+        public = ci_contract.strict_json(public_raw)
         ci_contract.validate_public_result(public, contract, commit, tree)
         deadline = time.monotonic() + args.wait_seconds
         while True:
             try:
                 result = verify_once(public, contract, commit, tree)
+                if args.github_output is not None:
+                    workflow_outputs(args.github_output, commit, public_raw)
                 print(json.dumps(result, sort_keys=True))
                 return 0
             except ci_contract.ContractBlocked as error:

@@ -8,6 +8,17 @@ Current repository release: `v0.5.1`
 
 Next planned release: not scheduled
 
+## [Unreleased] - GIT-006 release artifact consumer fix
+
+- Consume the same-run `public-test-result-* / public-ci-result.json` contract
+  instead of the removed text summary; bind exact run, attempt, commit and bytes
+  to outputs emitted only after authenticated full CI succeeds.
+- Fail closed on missing, stale, malformed, altered or wrong-origin artifacts;
+  revalidate authenticated Window 2 evidence before release creation. Exercise the
+  read-only consumer in normal PR CI without triggering a tag or release.
+- Preserve the v1 test manifest and add the versioned v2 release regression
+  partition. Runtime NOT_GRANTED; PR Draft; no merge, deployment or V2 activation.
+
 ## [Unreleased] - GIT-005 authenticated CI completion
 
 - Add the versioned `git005-test-partition-v1` exact test-ID contract. Run every

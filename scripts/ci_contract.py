@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-CONTRACT_VERSION = "git005-test-partition-v1"
+CONTRACT_VERSION = "git006-test-partition-v2"
 PRIVATE_NODES = (
     "tests/test_phase10_position_outcomes.py::test_frozen_window2_fingerprint_unchanged",
     "tests/test_phase10_position_sync.py::test_v1_frozen_window2_temp_copy_is_byte_identical_after_sync",

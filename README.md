@@ -32,6 +32,9 @@ The private fixture is not in Git and must never enter normal hosted CI.
 [GIT-005 CI completion](docs/CI_COMPLETION_GIT005.md) defines a frozen public/private
 test partition and a GitHub-authenticated exact-commit full gate. Public success
 alone is not full CI success; confidential Window 2 evidence stays local.
+[GIT-006 release artifact binding](docs/RELEASE_ARTIFACT_GIT006.md) makes the release
+consumer verify the same-run JSON bytes and authenticated full-gate outputs before
+release creation; it grants no tag, release or runtime authorization.
 
 [GIT-004E local closeout and secure CI/PR review plan](docs/GIT_004E_LOCAL_REVIEW_PLAN.md)
 separates locally verified commits from unrun GitHub CI. Runtime remains

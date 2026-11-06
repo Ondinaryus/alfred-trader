@@ -80,7 +80,7 @@ def test_ci_runs_explicit_public_partition_before_authenticated_full_gate():
     root = Path(__file__).resolve().parents[1]
     workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert workflow.index("python scripts/ci_verify.py --public") < workflow.index("python scripts/ci_full_gate.py")
-    assert "--contract docs/CI_TEST_CONTRACT_V1.json" in workflow
+    assert "--contract docs/CI_TEST_CONTRACT_V2.json" in workflow
     assert "needs: verify" in workflow and "--wait-seconds 1200" in workflow
     assert "python -m pytest -q |" not in workflow
 
