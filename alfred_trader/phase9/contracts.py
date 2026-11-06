@@ -14,8 +14,9 @@ from alfred_trader.phase8.contracts import UnifiedIntelligenceSnapshot
 from alfred_trader.position import PositionAction, PositionDecision, PositionState
 
 SCHEMA_VERSION = "phase9-shadow-decision-v1"
+EVIDENCE_FORMAT_VERSION = "phase9-position-evaluation-evidence-v1"
 ENTRY_MODEL_VERSION = "entry-brain-existing-v1"
-EXIT_MODEL_VERSION = "exit-brain-existing-injected-v1"
+EXIT_MODEL_VERSION = "UNAVAILABLE"
 CONSTITUTION_VERSION = "protected-constitution-v1"
 
 
@@ -161,3 +162,15 @@ class ShadowPosition:
     entry_context_fingerprint: str
     regime_at_entry: str
     regime_transitions: tuple[str, ...] = ()
+    opening_trace_id: str | None = None
+    position_notional: float | None = None
+    dollar_risk: float | None = None
+    entry_fee: float | None = None
+    exit_fees: float | None = None
+    estimated_slippage: float | None = None
+    estimated_spread: float | None = None
+    close_time: datetime | None = None
+    close_reason: str | None = None
+    last_exit_evaluation: Mapping[str, Any] | None = None
+    pending_exit: Mapping[str, Any] | None = None
+    last_market_observed_at: datetime | None = None

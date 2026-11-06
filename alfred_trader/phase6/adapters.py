@@ -72,9 +72,10 @@ class BlockchainChartsAdapter:
                     value=value, unit=unit, raw_payload=dict(item),
                 ))
         return AdapterResult(self.source, on_chain=tuple(records), health=Phase6Health(
-            self.source, self.reliability, Phase6Availability.HEALTHY, received,
-            records_seen=len(records), coverage_start=min(x.observed_at for x in records),
-            coverage_end=max(x.observed_at for x in records),
+            self.source, self.reliability,
+            Phase6Availability.HEALTHY if records else Phase6Availability.DEGRADED, received,
+            records_seen=len(records), coverage_start=min((x.observed_at for x in records), default=None),
+            coverage_end=max((x.observed_at for x in records), default=None),
         ))
 
 

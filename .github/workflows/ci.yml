@@ -9,6 +9,15 @@ on:
       - main
   workflow_dispatch:
   workflow_call:
+    outputs:
+      verified_commit:
+        value: ${{ jobs.full-gate.outputs.verified_commit }}
+      verified_run_id:
+        value: ${{ jobs.full-gate.outputs.verified_run_id }}
+      verified_run_attempt:
+        value: ${{ jobs.full-gate.outputs.verified_run_attempt }}
+      public_result_sha256:
+        value: ${{ jobs.full-gate.outputs.public_result_sha256 }}
 
 permissions:
   contents: read
@@ -25,12 +34,15 @@ jobs:
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONDONTWRITEBYTECODE: "1"
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+      ALFRED_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Check out repository without stored credentials
         uses: actions/checkout@v4
         with:
           persist-credentials: false
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Require a private repository
         shell: bash
@@ -66,16 +78,78 @@ jobs:
       - name: Verify publication safety and frozen integrity
         run: python scripts/publication_policy.py verify-repository --root .
 
-      - name: Run complete test suite
+      - name: Run every fixture-independent test under the frozen coverage contract
         shell: bash
         run: |
           set -o pipefail
-          python -m pytest -q | tee pytest-summary.txt
+          python scripts/ci_verify.py --public \
+            --contract docs/CI_TEST_CONTRACT_V2.json \
+            --commit "$ALFRED_EXPECTED_COMMIT" \
+            --result "$RUNNER_TEMP/public-ci-result.json" \
+            --junit "$RUNNER_TEMP/public-ci-junit.xml"
 
-      - name: Preserve verification summary
+      - name: Preserve only the minimal public coverage result
         uses: actions/upload-artifact@v4
         with:
-          name: pytest-summary-${{ github.run_id }}
-          path: pytest-summary.txt
+          name: public-test-result-${{ github.run_id }}
+          path: ${{ runner.temp }}/public-ci-result.json
           if-no-files-found: error
           retention-days: 7
+
+  full-gate:
+    name: Authenticated full verification
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+    outputs:
+      verified_commit: ${{ steps.authenticated.outputs.verified_commit }}
+      verified_run_id: ${{ steps.authenticated.outputs.verified_run_id }}
+      verified_run_attempt: ${{ steps.authenticated.outputs.verified_run_attempt }}
+      public_result_sha256: ${{ steps.authenticated.outputs.public_result_sha256 }}
+    steps:
+      - name: Check out the exact tested source without stored credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Read the public result from this same workflow run
+        uses: actions/download-artifact@v4
+        with:
+          name: public-test-result-${{ github.run_id }}
+          path: ${{ runner.temp }}/public-result
+      - name: Require an authenticated exact-SHA confidential result and complete coverage
+        id: authenticated
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ALFRED_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python scripts/ci_full_gate.py \
+            --contract docs/CI_TEST_CONTRACT_V2.json \
+            --commit "$ALFRED_EXPECTED_COMMIT" \
+            --public-result "$RUNNER_TEMP/public-result/public-ci-result.json" \
+            --wait-seconds 1200 \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Verify release artifact run, commit and authenticated full-gate binding without releasing
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ALFRED_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          ALFRED_WORKFLOW_REF: ${{ github.workflow_ref }}
+          ALFRED_EVENT: ${{ github.event_name }}
+          GATE_COMMIT: ${{ steps.authenticated.outputs.verified_commit }}
+          GATE_RUN_ID: ${{ steps.authenticated.outputs.verified_run_id }}
+          GATE_RUN_ATTEMPT: ${{ steps.authenticated.outputs.verified_run_attempt }}
+          GATE_PUBLIC_SHA256: ${{ steps.authenticated.outputs.public_result_sha256 }}
+        run: |
+          python scripts/ci_release_gate.py \
+            --contract docs/CI_TEST_CONTRACT_V2.json \
+            --commit "$ALFRED_EXPECTED_COMMIT" \
+            --public-result "$RUNNER_TEMP/public-result/public-ci-result.json" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --workflow-ref "$ALFRED_WORKFLOW_REF" --event "$ALFRED_EVENT" \
+            --gate-commit "$GATE_COMMIT" --gate-run-id "$GATE_RUN_ID" \
+            --gate-run-attempt "$GATE_RUN_ATTEMPT" --gate-public-sha256 "$GATE_PUBLIC_SHA256"

@@ -71,35 +71,45 @@ def orchestrate_exit(
     position: PositionState,
     *,
     exit_brain: Callable[[PositionState, object, object], PositionDecision] | None = None,
+    market_data: object | None = None,
     data_is_fresh: bool | None = None,
     kill_switch_active: bool = False,
+    hard_stop_hit: bool = False,
+    unavailable_reason: str | None = None,
 ) -> ExitOrchestration:
-    point = context.as_of
-    hard_stop = (
+    point = position.last_evaluation_time
+    hard_stop = hard_stop_hit or (
         position.direction is Action.LONG and position.current_price <= position.current_stop
     ) or (
         position.direction is Action.SHORT and position.current_price >= position.current_stop
     )
-    if hard_stop:
+    if kill_switch_active or hard_stop:
         decision = PositionDecision(
             PositionAction.EMERGENCY_EXIT, 1.0, 1.0, None,
-            ("HARD_STOP",), ("Hard stop precedence forced emergency exit.",),
-            point, "hard-stop-v1",
+            ("KILL_SWITCH",) if kill_switch_active else ("HARD_STOP",),
+            ("Risk Engine kill switch forced emergency exit.",) if kill_switch_active else
+            ("Hard stop precedence forced emergency exit.",), point, "hard-risk-v1",
         )
     elif exit_brain is None:
         decision = PositionDecision(
-            PositionAction.HOLD, 0.5, 0.0, None, ("NO_EXIT_BRAIN",),
-            ("No Exit Brain was supplied; shadow runner preserves the position.",),
+            PositionAction.HOLD, 0.0, 0.0, None, ("EXIT_BRAIN_UNAVAILABLE",),
+            (unavailable_reason or "Exit Brain unavailable; hard stops remain active.",),
             point, "exit-brain-unavailable-v1",
         )
     else:
-        decision = exit_brain(position, context.market_snapshot, context.market_snapshot)
+        if market_data is None:
+            raise ValueError("An Exit Brain requires point-in-time closed-candle MarketData.")
+        from alfred_trader.features import build_market_snapshot
+        snapshot = build_market_snapshot(market_data)
+        decision = exit_brain(position, market_data, snapshot)
+        if decision.timestamp != point or decision.model_version == "":
+            raise ValueError("Exit Brain decision has a mismatched observation timestamp or no version.")
     fresh = context.intelligence.market.availability.value == "AVAILABLE" if data_is_fresh is None else data_is_fresh
     assessment = assess_position_management(
         position, decision, kill_switch_active=kill_switch_active,
         data_is_fresh=fresh,
     )
-    if hard_stop:
+    if hard_stop or kill_switch_active:
         final = PositionAction.EMERGENCY_EXIT
     elif not assessment.approved:
         final = PositionAction.HOLD

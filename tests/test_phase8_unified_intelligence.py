@@ -103,13 +103,35 @@ def test_hysteresis_holds_short_lived_flip_and_records_later_transition():
 
 
 def test_current_stored_snapshot_preserves_stale_and_unknown_domains(tmp_path):
+    import sqlite3
+
+    from alfred_trader.derivatives.feature_store import DerivativesFeatureRow, SQLiteDerivativesFeatureStore
+    from alfred_trader.derivatives.snapshot import DERIVATIVES_FEATURE_NAMES
+    from alfred_trader.historical import SQLiteHistoricalCandleStore
+
+    historical = tmp_path / "historical.sqlite3"
+    SQLiteHistoricalCandleStore(historical)
+    with sqlite3.connect(historical) as db:
+        db.execute("""INSERT INTO historical_candles
+            (source,symbol,timeframe,open_time_ms,close_time_ms,open,high,low,close,volume)
+            VALUES (?,?,?,?,?,?,?,?,?,?)""", (
+            "binance_public_spot", "BTCUSDT", "15m",
+            int((T0 - timedelta(minutes=15)).timestamp() * 1000), int(T0.timestamp() * 1000),
+            100, 101, 99, 100, 10,
+        ))
+    derivatives = tmp_path / "derivatives.sqlite3"
+    missing = {name: False for name in DERIVATIVES_FEATURE_NAMES}
+    SQLiteDerivativesFeatureStore(derivatives).save(DerivativesFeatureRow(
+        "BTCUSDT", T0, T0, {name: None for name in DERIVATIVES_FEATURE_NAMES},
+        missing, missing, (), 0.0,
+    ))
     snapshot = build_unified_snapshot(
         T0 + timedelta(days=2),
-        historical_path="data/alfred_historical.sqlite3",
-        derivatives_path="data/alfred_derivatives_features.sqlite3",
-        news_path="data/news_macro.sqlite3",
-        phase6_path="data/phase6_intelligence.sqlite3",
-        phase7_path="data/phase7_runtime_validation.sqlite3",
+        historical_path=historical,
+        derivatives_path=derivatives,
+        news_path=tmp_path / "news.sqlite3",
+        phase6_path=tmp_path / "phase6.sqlite3",
+        phase7_path=tmp_path / "phase7.sqlite3",
     )
     assert snapshot.market.availability is Availability.STALE
     assert snapshot.derivatives.availability is Availability.STALE

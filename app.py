@@ -907,8 +907,13 @@ def _render_phase9_page() -> None:
 def _render_phase10_page() -> None:
     st.title("ALFRED Trader — Shadow Evidence Lab")
     st.warning("EVIDENCE ONLY — no real orders, no retraining, and no automatic promotion.")
+    phase9_path = Path(os.environ.get("ALFRED_PHASE9_DB", "data/phase9_shadow.sqlite3"))
+    if not phase9_path.is_file():
+        st.warning("Phase 9 decision store is unavailable; the evidence runner cannot start.")
+        return
+    phase9 = ShadowStore(phase9_path, read_only=True)
     evidence = EvidenceStore(os.environ.get("ALFRED_PHASE10_DB", "data/phase10_shadow_evidence.sqlite3"))
-    runner = ShadowEvidenceRunner(evidence=evidence)
+    runner = ShadowEvidenceRunner(evidence=evidence, phase9=phase9)
     health = evidence.health()
     if st.button("Run evidence cycle"):
         result = runner.run_once(as_of=datetime.now(timezone.utc))
@@ -1707,9 +1712,14 @@ def main() -> None:
                 "Unified Intelligence & Regime",
                 "Shadow Trading / Decision Intelligence",
                 "Shadow Evidence Lab",
+                "Research Dashboard v0.11",
                 "Evolution Lab",
             ),
         )
+    if workspace == "Research Dashboard v0.11":
+        from alfred_trader.phase10.dashboard_ui import render_research_dashboard
+        render_research_dashboard()
+        return
     if workspace == "Historical Backtest":
         _render_backtest_page()
         return

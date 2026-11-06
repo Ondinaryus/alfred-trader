@@ -4,9 +4,35 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from alfred_trader.derivatives.operations import ArchiveOperationsStore
+from alfred_trader.phase9.store import ShadowStore
 
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
+
+
+@pytest.fixture(autouse=True)
+def isolate_streamlit_stores(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """AppTest may render default pages before selecting a test workspace."""
+    databases = {
+        "ALFRED_PAPER_DB": "paper.sqlite3",
+        "ALFRED_EVOLUTION_DB": "evolution.db",
+        "ALFRED_DERIVATIVES_INTELLIGENCE_DB": "derivatives-intelligence.sqlite3",
+        "ALFRED_DERIVATIVES_OPERATIONS_DB": "operations.sqlite3",
+        "ALFRED_DERIVATIVES_DB": "derivatives.sqlite3",
+        "ALFRED_DERIVATIVES_FEATURE_DB": "derivatives-features.sqlite3",
+        "ALFRED_HISTORICAL_DB": "historical.sqlite3",
+        "ALFRED_HISTORY_DB": "historical.sqlite3",
+        "ALFRED_NEWS_MACRO_DB": "news.sqlite3",
+        "ALFRED_NEWS_DB": "news.sqlite3",
+        "ALFRED_PHASE6_DB": "phase6.sqlite3",
+        "ALFRED_PHASE7_DB": "phase7.sqlite3",
+        "ALFRED_PHASE8_DB": "phase8.sqlite3",
+        "ALFRED_PHASE9_DB": "phase9.sqlite3",
+        "ALFRED_PHASE10_DB": "phase10.sqlite3",
+    }
+    for name, filename in databases.items():
+        monkeypatch.setenv(name, str(tmp_path / filename))
+    monkeypatch.setenv("ALFRED_DERIVATIVES_RAW_ROOT", str(tmp_path / "raw"))
 
 
 @pytest.mark.parametrize(
@@ -16,13 +42,6 @@ APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 def test_every_streamlit_workspace_smokes_without_exceptions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workspace: str
 ) -> None:
-    monkeypatch.setenv("ALFRED_PAPER_DB", str(tmp_path / "paper.sqlite3"))
-    monkeypatch.setenv("ALFRED_EVOLUTION_DB", str(tmp_path / "evolution.db"))
-    monkeypatch.setenv(
-        "ALFRED_DERIVATIVES_INTELLIGENCE_DB",
-        str(tmp_path / "derivatives-intelligence.sqlite3"),
-    )
-    monkeypatch.setenv("ALFRED_DERIVATIVES_RAW_ROOT", str(tmp_path / "raw"))
     app = AppTest.from_file(APP_PATH, default_timeout=30).run()
     if workspace != "Market & Paper":
         app.sidebar.radio[0].set_value(workspace).run()
@@ -33,8 +52,6 @@ def test_every_streamlit_workspace_smokes_without_exceptions(
 def test_evolution_lab_is_explicitly_manual_and_non_live(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("ALFRED_PAPER_DB", str(tmp_path / "paper.sqlite3"))
-    monkeypatch.setenv("ALFRED_EVOLUTION_DB", str(tmp_path / "evolution.db"))
     app = AppTest.from_file(APP_PATH, default_timeout=30).run()
     app.sidebar.radio[0].set_value("Evolution Lab").run()
     rendered = "\n".join(
@@ -51,13 +68,6 @@ def test_evolution_lab_is_explicitly_manual_and_non_live(
 def test_derivatives_workspace_is_research_only_and_missing_is_not_zero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("ALFRED_PAPER_DB", str(tmp_path / "paper.sqlite3"))
-    monkeypatch.setenv("ALFRED_EVOLUTION_DB", str(tmp_path / "evolution.db"))
-    monkeypatch.setenv(
-        "ALFRED_DERIVATIVES_INTELLIGENCE_DB",
-        str(tmp_path / "derivatives-intelligence.sqlite3"),
-    )
-    monkeypatch.setenv("ALFRED_DERIVATIVES_RAW_ROOT", str(tmp_path / "raw"))
     app = AppTest.from_file(APP_PATH, default_timeout=30).run()
     app.sidebar.radio[0].set_value("Derivatives").run()
 
@@ -69,6 +79,21 @@ def test_derivatives_workspace_is_research_only_and_missing_is_not_zero(
     assert "RESEARCH ONLY" in rendered
     assert "UNAVAILABLE" in rendered
     assert "cannot place or authorize trades" in rendered
+
+
+def test_phase10_workspace_never_creates_or_migrates_phase9_store(tmp_path: Path) -> None:
+    phase9 = tmp_path / "phase9.sqlite3"
+    app = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    app.sidebar.radio[0].set_value("Shadow Evidence Lab").run()
+    assert not app.exception
+    assert not phase9.exists()
+    assert any("Phase 9 decision store is unavailable" in str(item.value) for item in app.warning)
+
+    ShadowStore(phase9)
+    before = phase9.read_bytes()
+    app.sidebar.radio[0].set_value("Shadow Evidence Lab").run()
+    assert not app.exception
+    assert phase9.read_bytes() == before
 
 
 def test_phase4c_archive_health_ui_is_fail_closed_and_starts_no_collector(

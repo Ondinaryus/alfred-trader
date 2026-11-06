@@ -8,6 +8,67 @@ Current repository release: `v0.5.1`
 
 Next planned release: not scheduled
 
+## [Unreleased] - GIT-006 release artifact consumer fix
+
+- Consume the same-run `public-test-result-* / public-ci-result.json` contract
+  instead of the removed text summary; bind exact run, attempt, commit and bytes
+  to outputs emitted only after authenticated full CI succeeds.
+- Fail closed on missing, stale, malformed, altered or wrong-origin artifacts;
+  revalidate authenticated Window 2 evidence before release creation. Exercise the
+  read-only consumer in normal PR CI without triggering a tag or release.
+- Preserve the v1 test manifest and add the versioned v2 release regression
+  partition. Runtime NOT_GRANTED; PR Draft; no merge, deployment or V2 activation.
+
+## [Unreleased] - GIT-005 authenticated CI completion
+
+- Add the versioned `git005-test-partition-v1` exact test-ID contract. Run every
+  fixture-independent test in normal CI and explicitly require the two original
+  confidential Window 2 tests from the existing trusted local verifier.
+- Bind both results to the same clean commit SHA/tree and require a pinned-author
+  GitHub status plus digest-bound commit-comment attestation before the full gate
+  can pass. Public test success never substitutes for confidential verification.
+- Keep private inputs and raw evidence local, normal CI read-only, PR #1 Draft,
+  Runtime NOT_GRANTED, V2 inactive and ADIM252 paused. No merge or deployment.
+
+## [Unreleased] — GIT-004E local integration closeout
+
+- Reuse the reviewed source candidate, exact two-template policy and separate
+  Phase 8 test fix; no business module, risk control or old assertion is changed.
+- Document exact-tree local verification and a fail-closed, private-data-safe
+  CI/PR review plan. GitHub CI remains NOT_RUN and clean hosted provisioning
+  remains BLOCKED; local results do not authorize publication or merge.
+- Runtime NOT_GRANTED, V2 inactive, ADIM252 paused. No remote resource, push, PR,
+  merge, tag, release, deployment or live trading is performed.
+
+## [Unreleased] — GIT-004B final local preparation
+
+- Reused the 81-file source candidate, separate Phase 8 fix and authentic pinned
+  Window 2 input. No historical test assertion or evidence row is weakened.
+- Applied the founder-approved two-template classification scope locally only.
+- Added CI preflight for the exact private snapshot and a zero-skip/zero-failure
+  complete-suite gate. No automatic private-data download/upload, secret, fixture
+  encoding, synthetic historical replacement or publication exception is added.
+- Clean hosted CI remains blocked until a separately approved safe fixture
+  provisioning mechanism actually exists; local green tests are not hosted CI.
+
+## [Unreleased] — Immutable legacy evidence classification
+
+- Founder-approved `publication-immutable-legacy-evidence-v1`: classify
+  exactly two existing service templates by original path/blob/raw SHA256/mode.
+- Credential scans, frozen controls and default prototype/runtime denials remain
+  unchanged. Only the narrow classification is approved; no general deployment,
+  credential exception, live trading or runtime authorization is granted.
+
+## [Unreleased] — Main source integration v1 (local candidate)
+
+- Selected preserved pipeline, Phase 9 accounting, Phase 10 lifecycle/performance,
+  read-only dashboard, Entry/provenance and offline Evolution research source
+  with matching tests and docs; see `docs/MAIN_SOURCE_INTEGRATION_V1.md`.
+- Decoupled spot JSON/path validation from deferred approval/execution workflows;
+  added narrow validation regressions and an explicit Altair dependency.
+- Preserved the separate Phase 8 fixture commit. No prototype publication,
+  policy adoption, runtime activation, training or release authorization.
+
 ## [Unreleased] — Phase 9 implementation
 
 - Added isolated baseline/challenger decision orchestration, immutable

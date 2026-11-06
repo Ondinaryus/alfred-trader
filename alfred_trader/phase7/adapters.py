@@ -124,7 +124,11 @@ class GeckoTerminalNewPoolsAdapter:
                 base_address = str(base).split("_", 1)[-1]
                 quote_address = str(quote).split("_", 1)[-1] or None
                 created = _time(attr.get("pool_created_at"))
-                observed = created or received
+                # Pool creation is not the observation time of the *current*
+                # liquidity/volume returned by this request. Keep creation
+                # separately, and date-key the new market observation by the
+                # actual receipt/observation clock (v1 records stay immutable).
+                observed = received
                 txns = attr.get("transactions") or {}
                 volume = attr.get("volume_usd") or {}
                 buys = _int(txns.get("buys"))
@@ -155,7 +159,8 @@ class GeckoTerminalNewPoolsAdapter:
         times = [pool.observed_at for pool in pools]
         return AdapterResult(
             self.source, tuple(candidates), tuple(pools), risks,
-            SourceHealth(self.source, self.reliability, Availability.HEALTHY, received,
+            SourceHealth(self.source, self.reliability,
+                         Availability.HEALTHY if pools else Availability.DEGRADED, received,
                          records_seen=len(pools), coverage_start=min(times) if times else None,
                          coverage_end=max(times) if times else None),
         )

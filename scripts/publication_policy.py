@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from dataclasses import asdict
@@ -87,6 +88,25 @@ FROZEN_HASHES = {
 EXPLICIT_ARTIFACT_ALLOWLIST = frozenset(
     path for path in FROZEN_HASHES if path.startswith("artifacts/")
 )
+
+# Explicit policy revision: these two already-reachable, inert source templates
+# are immutable legacy evidence, NOT permission to deploy or execute a service.
+# Path classification is provisional: every real snapshot/history check below
+# also requires the original raw bytes, Git blob identity and regular-file mode.
+IMMUTABLE_LEGACY_POLICY_VERSION = "publication-immutable-legacy-evidence-v1"
+IMMUTABLE_LEGACY_EVIDENCE = {
+    "deploy/systemd/alfred-derivatives.service": {
+        "sha256": "0accf714c9a734f19cda4d72a5995ae249f1d9bd7e4a698d841c8f413f09859e",
+        "blob_oid": "9b41d7b0e7d8ec9f69c0703795440a9b79396183",
+        "mode": "100644",
+    },
+    "deploy/systemd/alfred-shadow.service": {
+        "sha256": "c70acc954b178ea33e13793e8e7864c1764e6a818b511ee9b6a1c0a6025bf854",
+        "blob_oid": "31f805609c4c87aaea347cca1e2007f71be61ceb",
+        "mode": "100644",
+    },
+}
+LEGACY_BYTE_ATTRIBUTES = ("text", "eol", "filter", "ident", "working-tree-encoding")
 
 EXPECTED_PROTECTED_CONSTITUTION = {
     "maximum_account_risk_per_trade": 0.005,
@@ -176,10 +196,10 @@ def normalize_repo_path(raw_path: str) -> str:
 
 
 def publication_denial_reason(raw_path: str) -> str | None:
-    """Explain why a path is not eligible for publication, if applicable."""
+    """Classify candidate paths; this does not approve their bytes or execution."""
 
     path = normalize_repo_path(raw_path)
-    if path in EXPLICIT_ARTIFACT_ALLOWLIST:
+    if path in EXPLICIT_ARTIFACT_ALLOWLIST or path in IMMUTABLE_LEGACY_EVIDENCE:
         return None
     pure = PurePosixPath(path)
     lowered_parts = tuple(part.lower() for part in pure.parts)
@@ -324,10 +344,112 @@ def _read_index_content(root: Path, path: str) -> bytes | None:
     return completed.stdout
 
 
+def _assert_legacy_bytes(path: str, content: bytes | None, mode: str | None) -> None:
+    pin = IMMUTABLE_LEGACY_EVIDENCE.get(path)
+    if pin is None:
+        return
+    if content is None or mode != pin["mode"]:
+        raise PolicyError(f"Immutable legacy evidence must remain a regular non-executable file: {path}")
+    blob = hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\0" + content).hexdigest()
+    if hashlib.sha256(content).hexdigest() != pin["sha256"] or blob != pin["blob_oid"]:
+        raise PolicyError(f"Immutable legacy evidence bytes changed: {path}")
+
+
+def _index_mode(root: Path, path: str) -> str | None:
+    raw = _run_git(root, "ls-files", "--stage", "-z", "--", path)
+    if not raw:
+        return None
+    entries = raw.rstrip(b"\0").split(b"\0")
+    if len(entries) != 1:
+        raise PolicyError(f"Ambiguous immutable legacy index entry: {path}")
+    header, separator, name = entries[0].partition(b"\t")
+    fields = header.split()
+    if not separator or name.decode("utf-8", "strict") != path or len(fields) != 3 or fields[2] != b"0":
+        raise PolicyError(f"Ambiguous immutable legacy index entry: {path}")
+    return fields[0].decode("ascii", "strict")
+
+
+def _commit_mode(root: Path, commit: str, path: str) -> str | None:
+    raw = _run_git(root, "ls-tree", "-z", commit, "--", path)
+    if not raw:
+        return None
+    entries = raw.rstrip(b"\0").split(b"\0")
+    header, separator, name = entries[0].partition(b"\t")
+    fields = header.split()
+    if len(entries) != 1 or not separator or name.decode("utf-8", "strict") != path or len(fields) != 3 or fields[1] != b"blob":
+        raise PolicyError(f"Ambiguous immutable legacy committed entry: {path}")
+    return fields[0].decode("ascii", "strict")
+
+
+def _assert_legacy_attributes(root: Path, path: str, *, cached: bool = False, commit: str | None = None) -> None:
+    options = ("--cached",) if cached else ((f"--source={commit}",) if commit is not None else ())
+    raw = _run_git(root, "check-attr", *options, "-z", *LEGACY_BYTE_ATTRIBUTES, "--", path)
+    fields = raw.rstrip(b"\0").split(b"\0")
+    expected = [part.encode("utf-8") for attribute in LEGACY_BYTE_ATTRIBUTES for part in (path, attribute, "unset")]
+    if fields != expected:
+        raise PolicyError(f"Immutable legacy evidence requires disabled byte conversion and filters: {path}")
+
+
+def _assert_legacy_worktree(root: Path, path: str, content: bytes | None) -> None:
+    if path not in IMMUTABLE_LEGACY_EVIDENCE:
+        return
+    absolute = root / path
+    for item in (absolute, *absolute.parents):
+        if not item.exists() and not item.is_symlink():
+            continue
+        info = item.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise PolicyError(f"Immutable legacy evidence cannot use a symlink or reparse point: {path}")
+    if not absolute.is_file():
+        raise PolicyError(f"Immutable legacy evidence is missing: {path}")
+    if os.name != "nt" and absolute.stat().st_mode & 0o111:
+        raise PolicyError(f"Immutable legacy evidence must not be executable: {path}")
+    _assert_legacy_bytes(path, content, _index_mode(root, path) or "100644")
+    _assert_legacy_attributes(root, path)
+
+
+def _assert_legacy_index(root: Path, path: str, content: bytes | None) -> None:
+    if path in IMMUTABLE_LEGACY_EVIDENCE:
+        _assert_legacy_bytes(path, content, _index_mode(root, path))
+        _assert_legacy_attributes(root, path, cached=True)
+
+
+def _assert_legacy_commit(root: Path, commit: str, path: str, content: bytes | None) -> None:
+    if path in IMMUTABLE_LEGACY_EVIDENCE:
+        _assert_legacy_bytes(path, content, _commit_mode(root, commit, path))
+        _assert_legacy_attributes(root, path, commit=commit)
+
+
+def _legacy_history_entries(root: Path) -> dict[tuple[str, str], set[str]]:
+    """Bind every legacy path/mode, including aliases hidden by blob deduplication."""
+    pinned_oids = {pin["blob_oid"] for pin in IMMUTABLE_LEGACY_EVIDENCE.values()}
+    entries: dict[tuple[str, str], set[str]] = {}
+    for commit in _run_git(root, "rev-list", "--all").decode("ascii", "strict").splitlines():
+        if re.fullmatch(r"[0-9a-fA-F]{40,64}", commit) is None:
+            raise PolicyError("Git history contains an invalid commit identifier.")
+        tree = _run_git(root, "ls-tree", "-r", "-z", commit, "--")
+        for entry in tree.split(b"\0"):
+            if not entry:
+                continue
+            header, separator, name = entry.partition(b"\t")
+            fields = header.split()
+            if not separator or len(fields) != 3:
+                raise PolicyError("Git history contains a malformed tree entry.")
+            mode, kind, oid = (field.decode("ascii", "strict") for field in fields)
+            path = normalize_repo_path(name.decode("utf-8", "strict"))
+            if path not in IMMUTABLE_LEGACY_EVIDENCE and oid not in pinned_oids:
+                continue
+            if path in IMMUTABLE_LEGACY_EVIDENCE and (kind != "blob" or mode != "100644"):
+                raise PolicyError(f"Immutable legacy evidence has a forbidden historical type or mode: {path}")
+            entries.setdefault((oid, path), set()).add(mode)
+    return entries
+
+
 def scan_worktree_paths(root: Path, paths: Iterable[str]) -> None:
     suspicious: list[str] = []
     for path in assert_paths_publishable(paths):
         content = _read_worktree_content(root, path)
+        _assert_legacy_worktree(root, path, content)
         if content is not None and _content_has_secret(content):
             suspicious.append(path)
     if suspicious:
@@ -341,6 +463,7 @@ def scan_index_paths(root: Path, paths: Iterable[str]) -> None:
     suspicious: list[str] = []
     for path in assert_paths_publishable(paths):
         content = _read_index_content(root, path)
+        _assert_legacy_index(root, path, content)
         if content is not None and _content_has_secret(content):
             suspicious.append(path)
     if suspicious:
@@ -370,6 +493,9 @@ def scan_git_history(root: Path) -> None:
 
     suspicious_paths: set[str] = set()
     denied_paths: set[str] = set()
+    legacy_entries = _legacy_history_entries(root)
+    for (oid, path), modes in legacy_entries.items():
+        object_paths.setdefault(oid, set()).add(path)
     for object_id, paths in object_paths.items():
         object_type = _run_git(root, "cat-file", "-t", object_id).strip()
         if object_type != b"blob":
@@ -384,6 +510,11 @@ def scan_git_history(root: Path) -> None:
                 "Historical Git blob exceeds 5 MiB. Paths: " + ", ".join(sorted(labels))
             )
         content = _run_git(root, "cat-file", "blob", object_id)
+        for path in paths:
+            if path in IMMUTABLE_LEGACY_EVIDENCE:
+                if legacy_entries.get((object_id, path)) != {"100644"}:
+                    raise PolicyError(f"Immutable legacy evidence is missing its historical path/mode binding: {path}")
+                _assert_legacy_bytes(path, content, "100644")
         if _content_has_secret(content):
             suspicious_paths.update(paths or {f"git-object:{object_id}"})
     if suspicious_paths:
@@ -450,6 +581,7 @@ def build_worktree_manifest(root: Path, paths: Iterable[str]) -> dict[str, objec
     files: list[dict[str, object]] = []
     for path in assert_paths_publishable(paths):
         content = _read_worktree_content(root, path)
+        _assert_legacy_worktree(root, path, content)
         files.append(
             {
                 "path": path,
@@ -477,6 +609,7 @@ def build_commit_manifest(root: Path, commit: str) -> dict[str, object]:
     files: list[dict[str, object]] = []
     for path in paths:
         content = _read_commit_content(root, commit, path)
+        _assert_legacy_commit(root, commit, path, content)
         files.append({
             "path": path,
             "worktree_sha256": None if content is None else _content_sha256(content),
@@ -630,8 +763,9 @@ def verify_commit(root: Path, manifest: object, commit: str = "HEAD") -> tuple[s
         _git_paths(root, "ls-tree", "-r", "--name-only", "-z", commit, "--")
     )
     suspicious: list[str] = []
-    for path in tree_paths:
+    for path in sorted(set(tree_paths) | set(IMMUTABLE_LEGACY_EVIDENCE)):
         content = _read_commit_content(root, commit, path)
+        _assert_legacy_commit(root, commit, path, content)
         if content is not None and _content_has_secret(content):
             suspicious.append(path)
     if suspicious:
@@ -656,6 +790,11 @@ def verify_release_integrity(root: Path) -> dict[str, str]:
         if actual != expected:
             raise PolicyError(f"Frozen artifact integrity failed: {relative}")
         observed[relative] = actual
+
+    for relative in IMMUTABLE_LEGACY_EVIDENCE:
+        content = _read_worktree_content(root, relative)
+        _assert_legacy_worktree(root, relative, content)
+        observed[relative] = hashlib.sha256(content).hexdigest()
 
     root_string = str(root)
     if root_string not in sys.path:
@@ -719,7 +858,7 @@ def verify_staged(root: Path, expected_file: Path) -> tuple[str, ...]:
     complete_index = assert_paths_publishable(
         _git_paths(root, "ls-files", "--cached", "-z", "--")
     )
-    scan_index_paths(root, complete_index)
+    scan_index_paths(root, (*complete_index, *staged, *IMMUTABLE_LEGACY_EVIDENCE))
     verify_release_integrity(root)
     return staged
 
@@ -732,7 +871,7 @@ def verify_repository(root: Path) -> tuple[str, ...]:
     )
     if not tracked:
         raise PolicyError("The repository has no tracked publication files.")
-    scan_index_paths(root, tracked)
+    scan_index_paths(root, (*tracked, *IMMUTABLE_LEGACY_EVIDENCE))
     scan_git_history(root)
     verify_release_integrity(root)
     return tracked
@@ -789,7 +928,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if arguments.command == "classify":
             for path in assert_paths_publishable(arguments.paths):
-                print(f"ALLOW {path}")
+                label = "CONDITIONAL-IMMUTABLE-LEGACY" if path in IMMUTABLE_LEGACY_EVIDENCE else "ALLOW"
+                print(f"{label} {path}")
             return 0
 
         root = _root(arguments.root)

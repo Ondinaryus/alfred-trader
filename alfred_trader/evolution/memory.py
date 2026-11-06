@@ -50,7 +50,10 @@ T = TypeVar("T")
 def _type_maps() -> tuple[dict[str, type[Any]], dict[str, type[Enum]]]:
     dataclasses: dict[str, type[Any]] = {}
     enums: dict[str, type[Enum]] = {}
-    for module in (_models, __import__("alfred_trader.evolution.counterfactual", fromlist=["*"])):
+    for module in (_models, __import__("alfred_trader.evolution.counterfactual", fromlist=["*"]),
+                   __import__("alfred_trader.evolution.outcome_contracts", fromlist=["*"]),
+                   __import__("alfred_trader.evolution.plan_contracts", fromlist=["*"]),
+                   __import__("alfred_trader.evolution.training_contracts", fromlist=["*"])):
         for name in dir(module):
             value = getattr(module, name)
             if isinstance(value, type) and is_dataclass(value):
@@ -184,6 +187,14 @@ class EvolutionMemory:
 
     def _create_schema(self) -> None:
         schemas = {
+            "training_safety_manifests": "record_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, payload_json TEXT NOT NULL",
+            "training_readiness_reports": "record_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, payload_json TEXT NOT NULL",
+            "manual_hypothesis_bindings": "hypothesis_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, payload_json TEXT NOT NULL",
+            "manual_experiment_bindings": "experiment_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, payload_json TEXT NOT NULL",
+            "outcome_activations": "source_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL",
+            "outcome_exclusions": "source_id TEXT NOT NULL, source_outcome_id TEXT NOT NULL, source_fingerprint TEXT NOT NULL, reason TEXT NOT NULL, first_observed_at TEXT NOT NULL, PRIMARY KEY(source_id, source_outcome_id)",
+            "outcome_receipts": "source_id TEXT NOT NULL, source_outcome_id TEXT NOT NULL, source_fingerprint TEXT NOT NULL, payload_json TEXT NOT NULL, PRIMARY KEY(source_id, source_outcome_id)",
+            "research_cohorts": "cohort_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, payload_json TEXT NOT NULL",
             "observations": "observation_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, component TEXT NOT NULL, status TEXT NOT NULL, payload_json TEXT NOT NULL",
             "research_items": "research_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, topic TEXT NOT NULL, status TEXT NOT NULL, payload_json TEXT NOT NULL",
             "hypotheses": "hypothesis_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, target_component TEXT NOT NULL, status TEXT NOT NULL, normalized_statement TEXT NOT NULL, payload_json TEXT NOT NULL",
@@ -347,8 +358,8 @@ class EvolutionMemory:
     def list_research_items(self) -> tuple[ResearchItem, ...]:
         return self._list("research_items", order_by="created_at, research_id")  # type: ignore[return-value]
 
-    def save_hypothesis(self, value: Hypothesis, *, if_absent: bool = False) -> bool:
-        return self._insert("hypotheses", {"hypothesis_id": value.hypothesis_id, "created_at": value.created_at.isoformat(), "target_component": value.target_component, "status": value.status.value, "normalized_statement": self._normalize_statement(value.statement), "payload_json": _dumps(value)}, if_absent=if_absent)
+    def save_hypothesis(self, value: Hypothesis, *, if_absent: bool = False, connection: sqlite3.Connection | None = None) -> bool:
+        return self._insert("hypotheses", {"hypothesis_id": value.hypothesis_id, "created_at": value.created_at.isoformat(), "target_component": value.target_component, "status": value.status.value, "normalized_statement": self._normalize_statement(value.statement), "payload_json": _dumps(value)}, if_absent=if_absent, connection=connection)
 
     def get_hypothesis(self, identifier: str) -> Hypothesis:
         return self._get("hypotheses", identifier)  # type: ignore[return-value]
